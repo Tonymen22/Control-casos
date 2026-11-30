@@ -1,0 +1,246 @@
+const initialPeriod = '2026-12';
+const validPeriod = /^\d{4}-(0[1-9]|1[0-2])$/;
+const identifier = (number, date) => `DRIGCT-RT-${number}-${date.slice(0, 4)}`;
+const personKey = person => JSON.stringify([person.group, person.id]);
+
+export function createMinutesView({ main, dialog, getClient, isAdmin, isVisible, redraw, openForm,
+  notify, escape, formatDate, monthFormat, today }) {
+  let period = initialPeriod;
+  let snapshot;
+  let request = 0;
+  let session = 0;
+  let saving = false;
+  let failure = '';
+
+  function reset() {
+    request++;
+    session++;
+    period = initialPeriod;
+    snapshot = null;
+    saving = false;
+    failure = '';
+  }
+
+  function render() {
+    const selectedMonth = monthFormat.format(new Date(period + '-01T00:00:00Z'));
+    const state = snapshot?.closedAt ? 'Cerrado' : snapshot?.open ? 'Correlativos provisionales' : 'Sin abrir';
+    const control = snapshot?.open && snapshot.people.length && !saving
+      ? '<button type="button" class="action primary" data-minute-action="add">Nueva minuta</button>' : '';
+    const adminActions = isAdmin() && snapshot ? [
+      snapshot.open && period === initialPeriod ? ['first', 'Ajustar correlativo inicial'] : null,
+      snapshot.open && period === initialPeriod ? ['import', 'Importar Excel de minutas'] : null,
+      snapshot.open ? ['close', 'Cerrar mes y generar Excel'] : null,
+      snapshot.canOpen ? ['open', 'Abrir mes'] : null,
+      snapshot.closedAt ? ['excel', 'Descargar Excel final'] : null,
+    ].filter(Boolean).map(([key, label]) => `<button type="button" class="action" data-minute-action="${key}" ${saving ? 'disabled' : ''}>${label}</button>`).join('') : '';
+    const status = failure
+      ? `<p class="error" role="alert">${escape(failure)}</p>`
+      : !snapshot ? '<p role="status">Cargando vista previa…</p>' : '';
+    return `<section class="card">
+      <div class="toolbar minutes-toolbar">
+        <label>Mes<input type="month" id="minutes-period" min="${initialPeriod}" value="${period}" required ${saving ? 'disabled' : ''}></label>
+        <div class="buttons"><button type="button" class="action" data-minute-action="refresh" ${saving ? 'disabled' : ''}>Actualizar vista</button>${control}</div>
+      </div>
+      ${status}
+      ${snapshot ? `<div class="minutes-heading">
+        <div><h2>${escape(selectedMonth)}</h2><p>${snapshot.minutes.length} ${snapshot.minutes.length === 1 ? 'minuta' : 'minutas'}${snapshot.open ? ' · Inicio en ' + snapshot.firstNumber : ''}</p></div>
+        <span class="pill ${snapshot.closedAt ? 'done' : ''}">${state}</span>
+      </div>
+      ${snapshot.open && !snapshot.people.length ? '<p>Tu cuenta necesita un analista activo en Catálogos para registrar minutas.</p>' : ''}
+      ${snapshot.minutes.length ? `<div class="table-scroll" tabindex="0" role="region" aria-label="Vista previa de minutas">
+        <table class="minutes-table"><thead><tr><th scope="col">Correlativo</th><th scope="col">Fecha</th><th scope="col">Minuta</th>
+        <th scope="col">Tema</th><th scope="col">Persona</th>${snapshot.open ? '<th scope="col"><span class="visually-hidden">Acciones</span></th>' : ''}</tr></thead>
+        <tbody>${snapshot.minutes.map(entry => `<tr><td>${entry.number}</td><td><time datetime="${escape(entry.date)}">${escape(formatDate(entry.date))}</time></td>
+          <td>${escape(identifier(entry.number, entry.date))}</td><td>${escape(entry.topic)}</td><td>${escape(entry.person)}</td>
+          ${snapshot.open ? `<td>${entry.editable ? `<button type="button" class="action" data-minute-action="edit" data-minute-id="${escape(entry.id)}" aria-label="Editar minuta ${entry.number}">Editar</button>` : ''}</td>` : ''}</tr>`).join('')}</tbody>
+        </table></div>` : `<p class="empty">${snapshot.open ? 'Todavía no hay minutas en este mes.' : snapshot.closedAt ? 'Este mes se cerró sin minutas.' : 'El administrador puede abrir este mes después de cerrar el anterior.'}</p>`}
+        ${adminActions ? `<div class="buttons minutes-actions">${adminActions}</div>` : ''}
+      ` : ''}
+    </section>`;
+  }
+
+  async function refresh() {
+    if (!isVisible() || saving) return false;
+    const token = ++request;
+    try {
+      const { data, error } = await getClient().rpc('risk_minutas_snapshot', {p_period: period + '-01'});
+      if (token !== request || !isVisible()) return false;
+      if (error) throw error;
+      snapshot = data;
+      failure = '';
+      redraw();
+      return true;
+    } catch (error) {
+      if (token !== request || !isVisible()) return false;
+      failure = ['PGRST202', '42883'].includes(error?.code)
+        ? 'Ejecuta minutas.sql en Supabase para habilitar esta sección.'
+        : 'No se pudo actualizar la vista previa. Intenta de nuevo.';
+      redraw();
+      return false;
+    }
+  }
+
+  async function download() {
+    if (!snapshot?.closedAt || !isAdmin()) return;
+    const filePeriod = period;
+    const entries = snapshot.minutes.map(entry => ({...entry, identifier: identifier(entry.number, entry.date)}));
+    const { buildMinutesWorkbook } = await import('./minutas-excel.js?v=21');
+    const blobUrl = URL.createObjectURL(new Blob([buildMinutesWorkbook(filePeriod, entries)],
+      {type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+    const link = document.createElement('a');
+    link.href = blobUrl;
+    link.download = `Minutas_DRIGCT_${filePeriod}.xlsx`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 15000);
+  }
+
+  async function write(action, args = {}, form = null) {
+    if (saving) return;
+    saving = true;
+    const saveSession = session;
+    const formButton = form?.querySelector('button[type="submit"]');
+    if (formButton) formButton.disabled = true;
+    if (!form) redraw();
+    try {
+      const { error } = await getClient().rpc('risk_minutas_write', {
+        p_action: action, p_period: period + '-01', p_revision: snapshot.revision, ...args
+      });
+      if (saveSession !== session || !isVisible()) return;
+      if (error) throw error;
+      if (form && dialog.contains(form) && dialog.open) dialog.close();
+      saving = false;
+      const refreshed = await refresh();
+      if (action === 'close' && refreshed) {
+        try { await download(); } catch { notify('El mes se cerró. Puedes volver a descargar el Excel final.'); return; }
+      }
+      notify(action === 'close' ? (refreshed ? 'Mes cerrado. Los correlativos ya son definitivos.'
+        : 'Mes cerrado. Actualiza la vista para descargar el Excel final.')
+        : action === 'open' ? 'Mes abierto para el ingreso de minutas.' : 'Cambios guardados.');
+    } catch (error) {
+      if (saveSession !== session || !isVisible()) return;
+      const message = ['22023','42501','40001'].includes(error?.code)
+        ? error.message : 'No se pudo completar la operación. Intenta de nuevo.';
+      if (form && dialog.contains(form) && dialog.open) form.querySelector('.error').textContent = message;
+      else notify(message);
+      if (!form && error?.code === '40001') {
+        saving = false;
+        await refresh();
+      }
+    } finally {
+      if (saveSession === session) {
+        saving = false;
+        if (formButton) formButton.disabled = false;
+        if (isVisible()) redraw();
+      }
+    }
+  }
+
+  function minuteEditor(entry = null) {
+    if (!snapshot?.open || (!entry && !snapshot.people.length)) return;
+    const roster = [...snapshot.people];
+    if (entry && !roster.some(person => person.group === entry.personGroup && person.id === entry.personId)) {
+      roster.push({group: entry.personGroup, id: entry.personId, name: entry.person});
+    }
+    const selected = entry ? personKey({group: entry.personGroup, id: entry.personId}) : !isAdmin() ? personKey(roster[0]) : '';
+    const min = period + '-01';
+    const limit = new Date(min + 'T00:00:00Z');
+    limit.setUTCMonth(limit.getUTCMonth() + 1, 0);
+    const date = entry?.date ?? (today().startsWith(period) ? today() : min);
+    const id = entry?.id ?? crypto.randomUUID();
+    openForm(entry ? 'Editar minuta' : 'Registrar minuta', `
+      <label>Fecha de la reunión<input type="date" name="date" value="${escape(date)}" min="${min}" max="${limit.toISOString().slice(0, 10)}" required></label>
+      <label>Tema<input name="topic" value="${escape(entry?.topic)}" maxlength="500" required></label>
+      <label>Analista<select name="person" required ${isAdmin() ? '' : 'disabled'}>
+        <option value="">Selecciona un analista</option>
+        ${roster.map(person => `<option value="${escape(personKey(person))}" ${personKey(person) === selected ? 'selected' : ''}>${escape(person.name)}${isAdmin() ? (person.group === 'people' ? ' · Riesgos' : ' · Investigación') : ''}</option>`).join('')}
+      </select></label>`, (form, values) => {
+        const person = roster.find(person => personKey(person) === (isAdmin() ? values.person : selected));
+        if (!person || !values.topic.trim()) {
+          form.querySelector('.error').textContent = 'Selecciona el analista y escribe el tema.';
+          return;
+        }
+        void write(entry ? 'edit' : 'add', {p_id: id, p_date: values.date, p_topic: values.topic,
+          p_person_group: person.group, p_person_id: person.id}, form);
+      });
+  }
+
+  function openBaselineImport() {
+    let candidate;
+    openForm('Importar Excel de minutas', `
+      <p>Selecciona el historial hasta noviembre de 2026. Se usará para calcular el primer correlativo de diciembre.</p>
+      <label>Archivo Excel<input type="file" name="workbook" accept=".xlsx" required></label>
+      <p id="minutes-import-result" role="status"></p>`, (form) => {
+        if (candidate) void write('first', {p_first: candidate.number + 1}, form);
+      });
+    const form = dialog.querySelector('form');
+    const fileInput = form.elements.workbook;
+    const submit = form.querySelector('[type="submit"]');
+    const result = form.querySelector('#minutes-import-result');
+    submit.textContent = 'Aplicar correlativo';
+    submit.disabled = true;
+    let selection = 0;
+    fileInput.addEventListener('change', async () => {
+      const check = ++selection;
+      const file = fileInput.files[0];
+      candidate = null;
+      submit.disabled = true;
+      result.textContent = file ? 'Leyendo el Excel…' : '';
+      form.querySelector('.error').textContent = '';
+      if (!file) return;
+      try {
+        const {readMinutesBaseline} = await import('./minutas-excel.js?v=21');
+        const last = await readMinutesBaseline(file, period);
+        if (check !== selection || !dialog.open || !dialog.contains(form)) return;
+        candidate = last;
+        result.textContent = `Último correlativo encontrado: ${last.identifier} (${formatDate(last.date)}). Diciembre empezará en ${last.number + 1}.`;
+        submit.disabled = false;
+      } catch (error) {
+        if (check !== selection || !dialog.open || !dialog.contains(form)) return;
+        result.textContent = '';
+        form.querySelector('.error').textContent = error.message || 'No se pudo leer el Excel.';
+      }
+    });
+  }
+
+  main.addEventListener('change', event => {
+    if (event.target.id !== 'minutes-period' || saving) return;
+    const requestedPeriod = event.target.value;
+    if (!validPeriod.test(requestedPeriod) || requestedPeriod < initialPeriod) {
+      event.target.value = period;
+      notify('El registro comienza en diciembre de 2026.');
+      return;
+    }
+    period = requestedPeriod;
+    snapshot = null;
+    failure = '';
+    redraw();
+    void refresh();
+  });
+  main.addEventListener('click', event => {
+    const button = event.target.closest('button[data-minute-action]');
+    if (!button || saving || !isVisible()) return;
+    const action = button.dataset.minuteAction;
+    if (action === 'refresh') { void refresh(); return; }
+    if (!snapshot) return;
+    if (action === 'add') minuteEditor();
+    if (action === 'edit') {
+      const entry = snapshot.minutes.find(entry => entry.id === button.dataset.minuteId && entry.editable);
+      if (entry) minuteEditor(entry);
+    }
+    if (!isAdmin()) return;
+    if (action === 'import' && snapshot.open && period === initialPeriod) openBaselineImport();
+    if (action === 'first' && snapshot.open) {
+      openForm('Correlativo inicial de diciembre', `<label>Primer número<input type="number" name="first"
+        min="1" max="999999999" step="1" value="${snapshot.firstNumber}" required></label>`, (form, values) => {
+        void write('first', {p_first: Number(values.first)}, form);
+      });
+    }
+    if (action === 'close' && snapshot.open && confirm('¿Cerrar este mes? Los correlativos quedarán definitivos y el ingreso de minutas se cerrará.')) {
+      void write('close');
+    }
+    if (action === 'open' && snapshot.canOpen) void write('open');
+    if (action === 'excel') void download().catch(() => notify('No se pudo generar el Excel. Intenta de nuevo.'));
+  });
+
+  return { reset, render, refresh };
+}

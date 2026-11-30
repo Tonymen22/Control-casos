@@ -1,3 +1,4 @@
+import { createMinutesView } from './minutas.js?v=21';
 'use strict';
 const main = document.querySelector('#main');
 const dialog = document.querySelector('#dialog');
@@ -55,6 +56,7 @@ const views = {
   dashboard: ['Dashboard', 'Consulta la carga de trabajo y los próximos vencimientos.'],
   cases: ['Casos', 'Registra, asigna y actualiza los casos de riesgos.'],
   calendar: ['Agenda', 'Consulta lo que requiere atención y las fechas del equipo.'],
+  minutes: ['Minutas', 'Registra las reuniones y consulta el orden cronológico del mes.'],
   reports: ['Reportes', 'Consulta el informe mensual y guárdalo como PDF.'],
   people: ['Catálogos', 'Administra los tipos de caso, responsables y dependencias solicitantes.']
 };
@@ -124,6 +126,10 @@ function today() {
   }).formatToParts();
   return ['year', 'month', 'day'].map(key => parts.find(part => part.type === key).value).join('-');
 }
+const minutesView = createMinutesView({
+  main, dialog, getClient: () => client, isAdmin: canManage, isVisible: () => ready && view === 'minutes',
+  redraw: render, openForm, notify, escape, formatDate, monthFormat, today,
+});
 function daysLeft(due) {
   return (Date.parse(due) - Date.parse(today())) / 86400000;
 }
@@ -206,6 +212,7 @@ async function loadWorkspace({ quiet = false } = {}) {
     revision = admin ? result.data?.revision ?? null : null;
     ready = true;
     render();
+    if (view === 'minutes') void minutesView.refresh();
   } catch {
     if (request !== generation) return;
     if (ready) {
@@ -239,6 +246,7 @@ function activateSession(session) {
   agendaView = 'pending';
   agendaPerson = '';
   reportSettings = defaultReport();
+  minutesView.reset();
   if (dialog.open) dialog.close();
   document.querySelector('#notice').textContent = '';
   if (!account) {
@@ -766,11 +774,11 @@ function render() {
   const [title, description] = !canManage() && view === 'cases'
     ? ['Mis casos', 'Consulta y actualiza los casos que tienes asignados.'] :
     !canManage() && view === 'dashboard' ? ['Dashboard global', 'Consulta los indicadores y la carga de trabajo de todo el equipo.'] : views[view];
-  const action = !canManage() || ['people','reports'].includes(view) ? '' :
+  const action = !canManage() || ['people','reports','minutes'].includes(view) ? '' :
     '<button class="action primary" data-edit-case="">+ Nuevo caso</button>' + (view === 'cases' ? ' <button class="action" data-csv>Importar Excel</button>' : '');
   main.innerHTML = `<header><div><div class="eyebrow">Gestión de Riesgos</div><h1 tabindex="-1">${title}</h1><p>${description}</p></div>${action ? `<div class="header-actions">${action}</div>` : ''}</header>
     ${importButton}
-    ${({ dashboard, cases, calendar:agenda, people, reports })[view]()}`;
+    ${({ dashboard, cases, calendar:agenda, people, reports, minutes:minutesView.render })[view]()}`;
   if (view === 'cases') filteredCases();
 }
 async function saveAnalystCase(record, values, form) {
@@ -1352,7 +1360,13 @@ document.addEventListener('click', event => {
     render();
     main.querySelector('#search')?.focus();
   }
-  if ('view' in dataset && (canManage() || ['dashboard','cases','calendar'].includes(dataset.view))) { view = dataset.view; render(); window.scrollTo(0, 0); }
+  if ('view' in dataset && Object.hasOwn(views, dataset.view)
+      && (canManage() || ['dashboard','cases','calendar','minutes'].includes(dataset.view))) {
+    view = dataset.view;
+    render();
+    if (view === 'minutes') void minutesView.refresh();
+    window.scrollTo(0, 0);
+  }
   if ('resolveClosure' in dataset) resolveClosure(dataset.resolveClosure);
   if ('startFollowup' in dataset) startFollowup(dataset.startFollowup);
   if ('editCase' in dataset) caseEditor(dataset.editCase);

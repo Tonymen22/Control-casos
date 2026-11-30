@@ -1,5 +1,5 @@
-const cacheName = 'gestion-riesgos-shell-v19';
-const assets = ['./index.html', './style.css?v=19', './app.js?v=19', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
+const cacheName = 'gestion-riesgos-shell-v21';
+const assets = ['./index.html', './style.css?v=21', './app.js?v=21', './minutas.js?v=21', './minutas-excel.js?v=21', './fflate.js', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(assets)));
 });
