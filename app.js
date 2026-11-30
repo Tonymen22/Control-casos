@@ -1,4 +1,4 @@
-import { createMinutesView } from './minutas.js?v=21';
+import { createMinutesView } from './minutas.js?v=22';
 'use strict';
 const main = document.querySelector('#main');
 const dialog = document.querySelector('#dialog');

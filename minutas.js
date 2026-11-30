@@ -38,7 +38,7 @@ export function createMinutesView({ main, dialog, getClient, isAdmin, isVisible,
       : !snapshot ? '<p role="status">Cargando vista previa…</p>' : '';
     return `<section class="card">
       <div class="toolbar minutes-toolbar">
-        <label>Mes<input type="month" id="minutes-period" min="${initialPeriod}" value="${period}" required ${saving ? 'disabled' : ''}></label>
+        <label>Mes<input type="month" id="minutes-period" min="1900-01" value="${period}" required ${saving ? 'disabled' : ''}></label>
         <div class="buttons"><button type="button" class="action" data-minute-action="refresh" ${saving ? 'disabled' : ''}>Actualizar vista</button>${control}</div>
       </div>
       ${status}
@@ -84,7 +84,7 @@ export function createMinutesView({ main, dialog, getClient, isAdmin, isVisible,
     if (!snapshot?.closedAt || !isAdmin()) return;
     const filePeriod = period;
     const entries = snapshot.minutes.map(entry => ({...entry, identifier: identifier(entry.number, entry.date)}));
-    const { buildMinutesWorkbook } = await import('./minutas-excel.js?v=21');
+    const { buildMinutesWorkbook } = await import('./minutas-excel.js?v=22');
     const blobUrl = URL.createObjectURL(new Blob([buildMinutesWorkbook(filePeriod, entries)],
       {type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
     const link = document.createElement('a');
@@ -102,7 +102,9 @@ export function createMinutesView({ main, dialog, getClient, isAdmin, isVisible,
     if (formButton) formButton.disabled = true;
     if (!form) redraw();
     try {
-      const { error } = await getClient().rpc('risk_minutas_write', {
+      const { error } = action === 'import'
+        ? await getClient().rpc('risk_minutas_import', {p_rows: args.rows, p_revision: snapshot.revision})
+        : await getClient().rpc('risk_minutas_write', {
         p_action: action, p_period: period + '-01', p_revision: snapshot.revision, ...args
       });
       if (saveSession !== session || !isVisible()) return;
@@ -161,22 +163,27 @@ export function createMinutesView({ main, dialog, getClient, isAdmin, isVisible,
         }
         void write(entry ? 'edit' : 'add', {p_id: id, p_date: values.date, p_topic: values.topic,
           p_person_group: person.group, p_person_id: person.id}, form);
-      });
+      }, entry?.editable ? '<button type="button" class="action danger" data-minute-delete>Eliminar minuta</button>' : '');
+    dialog.querySelector('[data-minute-delete]')?.addEventListener('click', event => {
+      if (confirm('¿Eliminar esta minuta? Se actualizarán los correlativos provisionales.')) {
+        void write('delete', {p_id: entry.id}, event.currentTarget.form);
+      }
+    });
   }
 
   function openBaselineImport() {
     let candidate;
     openForm('Importar Excel de minutas', `
-      <p>Selecciona el historial hasta noviembre de 2026. Se usará para calcular el primer correlativo de diciembre.</p>
+      <p>Selecciona el historial hasta noviembre de 2026. Se guardarán las minutas anteriores con su numeración original.</p>
       <label>Archivo Excel<input type="file" name="workbook" accept=".xlsx" required></label>
       <p id="minutes-import-result" role="status"></p>`, (form) => {
-        if (candidate) void write('first', {p_first: candidate.number + 1}, form);
+        if (candidate) void write('import', {rows: candidate.rows}, form);
       });
     const form = dialog.querySelector('form');
     const fileInput = form.elements.workbook;
     const submit = form.querySelector('[type="submit"]');
     const result = form.querySelector('#minutes-import-result');
-    submit.textContent = 'Aplicar correlativo';
+    submit.textContent = 'Importar minutas';
     submit.disabled = true;
     let selection = 0;
     fileInput.addEventListener('change', async () => {
@@ -188,11 +195,12 @@ export function createMinutesView({ main, dialog, getClient, isAdmin, isVisible,
       form.querySelector('.error').textContent = '';
       if (!file) return;
       try {
-        const {readMinutesBaseline} = await import('./minutas-excel.js?v=21');
+        const {readMinutesBaseline} = await import('./minutas-excel.js?v=22');
         const last = await readMinutesBaseline(file, period);
         if (check !== selection || !dialog.open || !dialog.contains(form)) return;
         candidate = last;
-        result.textContent = `Último correlativo encontrado: ${last.identifier} (${formatDate(last.date)}). Diciembre empezará en ${last.number + 1}.`;
+        result.textContent = `${last.rows.length} filas listas para importar.` + (last.last
+          ? ` Último correlativo de 2026 en el archivo: ${last.last.identifier}. Inicio propuesto: ${last.last.number + 1}.` : '');
         submit.disabled = false;
       } catch (error) {
         if (check !== selection || !dialog.open || !dialog.contains(form)) return;
@@ -205,9 +213,9 @@ export function createMinutesView({ main, dialog, getClient, isAdmin, isVisible,
   main.addEventListener('change', event => {
     if (event.target.id !== 'minutes-period' || saving) return;
     const requestedPeriod = event.target.value;
-    if (!validPeriod.test(requestedPeriod) || requestedPeriod < initialPeriod) {
+    if (!validPeriod.test(requestedPeriod) || requestedPeriod < '1900-01') {
       event.target.value = period;
-      notify('El registro comienza en diciembre de 2026.');
+      notify('Selecciona un mes válido.');
       return;
     }
     period = requestedPeriod;

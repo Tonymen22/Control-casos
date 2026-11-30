@@ -21,6 +21,10 @@
 - El archivo `Minutas_DRIGCT_2026-12.xlsx` incluye **CORRELATIVO, Fecha, MINUTA, TEMA y PERSONA**. **Descargar Excel final** permite obtenerlo otra vez.
 - El administrador puede abrir el mes siguiente desde el selector después de cerrar el anterior. La numeración continúa dentro del mismo año y empieza en 1 al cambiar de año.
 
-## Tomar el correlativo inicial desde el Excel histórico
+## Importar el historial y eliminar minutas
 
-Como administrador, abre **Minutas → Diciembre de 2026 → Importar Excel de minutas**. Selecciona un `.xlsx` con las columnas **CORRELATIVO, Fecha y MINUTA**. La app busca el mayor correlativo válido de 2026 hasta noviembre y muestra el código encontrado y el siguiente número antes de aplicar el cambio. Esta importación usa el historial para establecer el consecutivo. Las filas históricas siguen en tu Excel. Si hay registros de diciembre de 2026 o posteriores para ese año, usa una copia del archivo que termine en noviembre. La opción usa la misma migración `minutas.sql`.
+Ejecuta la versión actualizada de `minutas.sql` incluso si ya instalaste la anterior. Desde diciembre abierto, el administrador puede usar **Importar Excel de minutas** con un .xlsx que tenga CORRELATIVO, Fecha, MINUTA, TEMA y PERSONA (o ANALISTA).
+
+La importación guarda las filas históricas hasta noviembre de 2026 y conserva su correlativo y el nombre de la persona tal como aparecen en el Excel. Consulta las minutas con el selector de mes. Las filas idénticas se omiten y un correlativo con datos distintos cancela la importación. Si hay historial de 2026, el mayor número histórico más uno fija el inicio de diciembre.
+
+Mientras el mes esté abierto, **Editar → Eliminar minuta** permite al administrador eliminar cualquier minuta y a cada analista eliminar sus propios registros. La vista previa se renumera después de eliminar. El historial importado y los meses cerrados conservan sus números definitivos.
