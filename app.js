@@ -1,4 +1,4 @@
-import { createMinutesView } from './minutas.js?v=23';
+import { createMinutesView } from './minutas.js?v=24';
 'use strict';
 const main = document.querySelector('#main');
 const dialog = document.querySelector('#dialog');
@@ -55,6 +55,7 @@ const sessionBar = document.querySelector('#session');
 const views = {
   dashboard: ['Dashboard', 'Consulta la carga de trabajo y los próximos vencimientos.'],
   cases: ['Casos', 'Registra, asigna y actualiza los casos de riesgos.'],
+  linkage: ['Vincular seguimientos', 'Revisa la matriz de origen y los datos de cada etapa antes de confirmar el vínculo.'],
   calendar: ['Agenda', 'Consulta lo que requiere atención y las fechas del equipo.'],
   minutes: ['Minutas', 'Registra las reuniones y consulta el orden cronológico del mes.'],
   reports: ['Reportes', 'Consulta los informes y guárdalos como PDF.'],
@@ -342,6 +343,78 @@ function caseRows(records, empty) {
 
   }).join('');
 }
+const isMatrixStage = record => ['matrix','research'].includes(caseMode(record));
+const isFollowupStage = record => caseMode(record) === 'followup';
+const stageName = record => isFollowupStage(record) ? 'Seguimiento'
+  : caseMode(record) === 'research' ? 'Matriz con investigación' : 'Matriz de riesgos';
+const stageReference = record => caseIdentifier(record) || record.number || 'Sin correlativo';
+const recordById = id => data.cases.find(record => record.id === id);
+const linkedStages = id => data.cases.filter(record => isFollowupStage(record) && record.sourceMatrixId === id);
+const threadPhase = ({record,stages}) => isFollowupStage(record) ? 'Seguimiento sin vincular'
+  : stages.length > 1 ? 'Matriz y seguimiento' : 'Matriz';
+function caseThreads() {
+  const matrices = new Map(data.cases.filter(isMatrixStage).map(record => [record.id,{record, stages:[record]}]));
+  const threads = [...matrices.values()];
+  for (const record of data.cases.filter(isFollowupStage)) {
+    const parent = matrices.get(record.sourceMatrixId);
+    if (parent) parent.stages.push(record);
+    else threads.push({record,stages:[record]});
+  }
+  return threads.map(thread => {
+    const [first,...rest] = thread.stages;
+    rest.sort((a,b) => (a.assigned ?? '').localeCompare(b.assigned ?? '') || byCorrelative(a,b));
+    const stages = [first,...rest];
+    const current = stages.find(stage => !stage.closed) ?? stages.at(-1);
+    return {...thread, stages, current};
+  });
+}
+function threadRows(threads) {
+  if (!threads.length) return '<p class="empty">No hay casos que coincidan.</p>';
+  return threads.map(({record,stages,current}) => {
+    const [label,tone] = status(current);
+    const stageText = stages.map(stage => stageName(stage) + ' · ' + nameOf(stage.person)).join(' / ');
+    return `<article class="case case-card case-kind-${caseMode(record)}"><button type="button" class="case-card-open" data-case-timeline="${escape(record.id)}">
+      <span class="case-card-heading"><span class="case-identity"><strong class="case-code">${escape(stageReference(record))}</strong>
+      <span class="case-type">${stages.length > 1 ? 'Matriz y seguimiento' : isFollowupStage(record) && canManage() ? 'Seguimiento sin matriz vinculada' : stageName(record)}</span></span>
+      <span class="pill ${tone}">${label}</span></span>
+      <strong class="case-title">${escape(record.topic)}</strong><span class="case-badges">${escape(stageText)}
+        ${!current.closed && isCalendarDate(current.due) ? ` · Plazo ${escape(formatDate(current.due))}` : ''}</span>
+      </button></article>`;
+  }).join('');
+}
+
+function stageFacts(record) {
+  const date = value => isCalendarDate(value) ? formatDate(value) : 'Sin fecha válida';
+  const fields = [
+    ['Analista', nameOf(record.person)], ['Número de caso', record.number], ['Oficio de ingreso', record.office],
+    ['Asignación', date(record.assigned)], ['Plazo', record.due ? date(record.due) : 'Sin plazo'],
+    ['Cierre', record.closedAt ? date(record.closedAt) : 'Sin cierre'], ['Oficio de respuesta', record.responseOffice]
+  ];
+  if (isFollowupStage(record)) fields.push(['Matriz registrada',record.matrix],['Oficio de la matriz enviada',record.origin]);
+  return `<dl class="stage-facts">${fields.map(([key,value]) =>
+    `<div><dt>${key}</dt><dd>${escape(value || 'Sin registrar')}</dd></div>`).join('')}</dl>`;
+}
+function openTimeline(id) {
+  const thread = caseThreads().find(item => item.stages.some(stage => stage.id === id));
+  if (!thread) return;
+  const {record,stages} = thread;
+  const pending = canManage() && stages.length === 1 && (isFollowupStage(record)
+    ? record : isFinalizedMatrix(record) && suggestedFollowup(record));
+  const next = pending ? `<button type="button" class="action" data-go-link-review="${escape(pending.id)}">Revisar vínculo</button>` :
+    canManage() && isFinalizedMatrix(record) && !existingFollowup(record)
+      ? `<button type="button" class="action primary" data-start-followup="${escape(record.id)}">Crear seguimiento</button>` : '';
+  dialog.innerHTML = `<div class="row"><h2 id="dialog-title">${escape(record.topic)}</h2>
+    <button type="button" class="action" data-cancel aria-label="Cerrar">×</button></div>
+    <ol class="case-timeline">${stages.map(stage => {
+      const [label,tone] = status(stage);
+      return `<li><div class="row"><div><h3>${stageName(stage)}</h3><p>${escape(stageReference(stage))}</p></div>
+        <span class="pill ${tone}">${label}</span></div>
+        ${stage.topic !== record.topic ? `<p>${escape(stage.topic)}</p>` : ''}
+        ${stageFacts(stage)}<button type="button" class="action" data-edit-case="${escape(stage.id)}">Abrir etapa</button></li>`;
+    }).join('')}</ol><div class="buttons">${next}</div>`;
+  dialog.setAttribute('aria-labelledby','dialog-title');
+  if (!dialog.open) dialog.showModal();
+}
 const caseGroupLabel = (kind, record) => {
   if (kind === 'people') return nameOf(record.person);
   if (kind === 'types') return typeOf(record)?.name ?? 'Sin tipo';
@@ -386,6 +459,8 @@ function pendingTray() {
         <span aria-hidden="true" class="dashboard-chevron">›</span></button>`).join('')}</div></section>`;
 }
 function dashboard() {
+  const threads = canManage() ? caseThreads() : [];
+  const phases = new Map(threads.map(thread => [thread.current.id,threadPhase(thread)]));
   const open = data.cases.filter(record => !record.closed);
   const closed = data.cases.filter(record => record.closed);
   const remaining = open.filter(record => record.due);
@@ -403,9 +478,12 @@ function dashboard() {
     measurable: measurable.length, on_time: onTime, average_days: elapsed.length ? elapsed.reduce((a,b) => a+b,0) / elapsed.length : null
   };
   const counts = [
-    ['Total de casos', metrics.total], ['Abiertos', metrics.opened], ['Cerrados', metrics.closed],
+    ...(canManage() ? [
+      ['Casos registrados',threads.length], ['Casos abiertos',threads.filter(thread => !thread.current.closed).length],
+      ['Casos cerrados',threads.filter(thread => thread.current.closed).length]
+    ] : [['Etapas del equipo',metrics.total],['Etapas abiertas',metrics.opened],['Etapas cerradas',metrics.closed]]),
     ['Vencen en 7 días', metrics.upcoming], ['Vencidos', metrics.overdue], ['Abiertos sin plazo', metrics.undated],
-    ['Cerrados este mes', metrics.closed_month],
+    ['Etapas cerradas este mes', metrics.closed_month],
     ['Cerrados a tiempo', metrics.measurable ? metrics.on_time + ' / ' + metrics.measurable : '—'],
     ['Promedio de cierre (días calendario)', metrics.average_days == null ? '—' :
       new Intl.NumberFormat('es-GT', {maximumFractionDigits:1}).format(metrics.average_days)]
@@ -417,7 +495,7 @@ function dashboard() {
         groups.set(row.label, [row.opened, row.closed, row.overdue]);
       }
     } else {
-      for (const record of data.cases) {
+      for (const record of (kind === 'threads' ? threads.map(thread => thread.current) : data.cases)) {
         const label = labelOf(record);
         const values = groups.get(label) ?? [0,0,0];
         values[record.closed ? 1 : 0]++;
@@ -428,7 +506,7 @@ function dashboard() {
     const totalOf = ([opened, closed]) => Number(opened) + Number(closed);
     const rows = [...groups].sort(([a, av], [b, bv]) => totalOf(bv) - totalOf(av) || compareNames(a,b));
     const drillAttrs = label => {
-      const allowed = kind === 'types' || kind === 'departments' || (kind === 'people' && (canManage() ||
+      const allowed = kind === 'threads' || kind === 'types' || kind === 'departments' || (kind === 'people' && (canManage() ||
         (role === 'risk' && analystCatalogId && nameOf(analystCatalogId) === label)));
       return allowed ? `data-drill-kind="${kind}" data-drill-label="${escape(label)}"
         aria-label="Ver casos de ${escape(label)}"` : '';
@@ -455,7 +533,8 @@ function dashboard() {
   return `${pendingTray()}<div class="stats">${counts.map(([label, count], index) => `<div class="card stat stat-${index}"><span>${label}</span><strong>${count}</strong></div>`).join('')}</div>
     <div class="dashboard-grid">
     ${breakdown('Carga por analista', 'Analista', 'people', record => caseGroupLabel('people', record))}
-    ${breakdown('Casos por tipo', 'Tipo', 'types', record => caseGroupLabel('types', record))}
+    ${canManage() ? breakdown('Casos por etapas registradas', 'Etapas del caso', 'threads', record => phases.get(record.id))
+      : breakdown('Etapas globales por tipo', 'Etapa', 'types', record => caseGroupLabel('types', record))}
     ${breakdown('Casos por dependencia', 'Dependencia', 'departments', record => caseGroupLabel('departments', record))}
     </div>
     ${canManage() ? `<section class="card followup-reminders"><h2 class="section-title">Seguimientos por iniciar</h2>
@@ -469,20 +548,23 @@ function dashboard() {
 function filteredCases() {
   const date = today();
   const pendingMatch = pendingCategories[pendingFilter]?.[1];
-  const matches = data.cases.filter(record => (!filter || record.person === filter) && (!caseTab || caseMode(record) === caseTab) &&
+  const matches = record => (!filter || record.person === filter) && (!caseTab || caseMode(record) === caseTab) &&
     (!pendingMatch || pendingMatch(record,date)) &&
-    (!drillFilter || caseGroupLabel(drillFilter.kind, record) === drillFilter.label) &&
-    normalize([record.topic, record.number, record.matrix, record.followupNumber, record.office, record.responseOffice, nameOf(record.person), typeOf(record)?.name, entryOf('departments', record.department)?.name].join(' ')).includes(normalize(query.trim())));
-  main.querySelector('#case-results').innerHTML = caseRows(matches.sort(caseOrders[caseSort][1]), 'No hay casos que coincidan.');
+    (!drillFilter || drillFilter.kind === 'threads' || caseGroupLabel(drillFilter.kind, record) === drillFilter.label) &&
+    normalize([record.topic, record.number, record.matrix, record.followupNumber, record.office, record.responseOffice, nameOf(record.person), typeOf(record)?.name, entryOf('departments', record.department)?.name].join(' ')).includes(normalize(query.trim()));
+  const threads = caseThreads().filter(thread => thread.stages.some(matches) &&
+    (drillFilter?.kind !== 'threads' || threadPhase(thread) === drillFilter.label))
+    .sort((a,b) => caseOrders[caseSort][1](a.record,b.record));
+  main.querySelector('#case-results').innerHTML = threadRows(threads);
 }
 function cases() {
   const tabs = [['','Todos'], ...Object.entries(caseCategories)];
-  return `<section class="card"><div class="case-tabs" role="group" aria-label="Tipo de caso">
+  return `<section class="card"><div class="case-tabs" role="group" aria-label="Filtrar por etapa">
     ${tabs.map(([mode,label]) => `<button type="button" class="case-tab case-kind-${mode || 'all'}" data-case-tab="${mode}"
       aria-pressed="${mode === caseTab}">${label}</button>`).join('')}</div>
     ${pendingFilter ? `<div class="toolbar active-filter"><strong>${pendingFilter === 'review' && !canManage() ? 'En revisión de cierre' : pendingCategories[pendingFilter][0]}</strong>
       <button type="button" class="action" data-clear-drill>Limpiar filtro</button></div>` : ''}${drillFilter ? `<div class="toolbar active-filter">
-    <span><strong>${({people:'Analista', departments:'Dependencia solicitante', types:'Tipo de caso'})[drillFilter.kind]}</strong> · ${escape(drillFilter.label)}</span>
+    <span><strong>${({people:'Analista', departments:'Dependencia solicitante', types:'Etapa', threads:'Etapas registradas'})[drillFilter.kind]}</strong> · ${escape(drillFilter.label)}</span>
     <button class="action" data-clear-drill>Limpiar filtro</button></div>` : ''}<div class="toolbar"><input id="search" type="search" aria-label="Buscar casos" placeholder="Buscar por correlativo, caso, oficio o tema" value="${escape(query)}">
     <select id="filter" aria-label="Filtrar por analista"><option value="">Todos los analistas</option>${sortedCatalog('people').map(person =>
     `<option value="${escape(person.id)}" ${filter === person.id ? 'selected' : ''}>${escape(person.name)}</option>`).join('')}</select><label class="case-sort-label">Ordenar por
@@ -493,6 +575,139 @@ function cases() {
 function matrixResponse(value) {
   const match = /^ST\s*\/\s*DIPT\s*\/\s*DRIGCT\s+No\.?\s*(\d+)$/i.exec((value ?? '').trim());
   return match ? `ST/DIPT/DRIGCT No. ${match[1]}` : '';
+}
+const cleanReference = value => normalize(String(value ?? '').trim()).replace(/[^a-z0-9]/g,'');
+function matrixKey(value) {
+  const key = cleanReference(value);
+  const match = /^mrt(\d{1,9})(\d{4})$/.exec(key);
+  return match ? `mrt-${Number(match[1])}-${match[2]}` : key;
+}
+function reviewCandidates(followup) {
+  const matrices = data.cases.filter(isMatrixStage);
+  const reference = matrixKey(followup.matrix);
+  const office = cleanReference(followup.origin);
+  const topic = cleanReference(followup.topic);
+  return matrices.map(record => ({
+    record, hits: [
+      record.id === followup.sourceMatrixId && 'Vínculo registrado',
+      reference && matrixKey(record.matrix) === reference && 'Número de matriz',
+      office && cleanReference(record.responseOffice) === office && 'Oficio de respuesta de la matriz',
+      topic && cleanReference(record.topic) === topic && 'Tema'
+    ].filter(Boolean)
+  })).sort((a,b) => b.hits.length - a.hits.length || compareNames(a.record.topic,b.record.topic));
+}
+function suggestedMatrix(followup, candidates) {
+  if (followup.sourceMatrixId) return candidates.find(item => item.record.id === followup.sourceMatrixId)?.record;
+  const references = candidates.filter(item => item.hits.some(hit => hit !== 'Tema'));
+  return references.length === 1 ? references[0].record : undefined;
+}
+function suggestedFollowup(matrix) {
+  return data.cases.find(stage => isFollowupStage(stage) && !stage.sourceMatrixId &&
+    suggestedMatrix(stage,reviewCandidates(stage))?.id === matrix.id);
+}
+function reviewLink(matrix, followup, records = data.cases) {
+  const errors = [];
+  const warnings = [];
+  const issues = [];
+  if (!matrix) return {errors:['Selecciona la matriz de origen.'],warnings,issues,key:''};
+  if (!matrix.closed) errors.push('Finaliza la matriz antes de vincular el seguimiento.');
+  if (!isCalendarDate(matrix.closedAt) || matrix.closedAt > today()) errors.push('Registra una fecha de cierre válida para la matriz.');
+  if (!isCalendarDate(followup.assigned)) errors.push('Registra una fecha de asignación válida para el seguimiento.');
+  else if (matrix.closedAt > followup.assigned) errors.push('La asignación del seguimiento es anterior al cierre de la matriz.');
+  for (const [stage,label] of [[matrix,'matriz'],[followup,'seguimiento']]) {
+    if (isCalendarDate(stage.assigned) && ((stage.closedAt && (!isCalendarDate(stage.closedAt) || stage.closedAt < stage.assigned)) ||
+        (stage.due && (!isCalendarDate(stage.due) || stage.due < stage.assigned)))) {
+      errors.push(`Revisa el plazo y el cierre del ${label === 'matriz' ? 'registro de matriz' : 'seguimiento'}.`);
+    }
+    if (!isCalendarDate(stage.assigned) && label === 'matriz') warnings.push('La matriz carece de fecha de asignación válida.');
+  }
+  if (followup.closed && !isCalendarDate(followup.closedAt)) errors.push('El seguimiento finalizado necesita una fecha de cierre válida.');
+  if (records.some(stage => stage.id !== followup.id && isFollowupStage(stage) && stage.sourceMatrixId === matrix.id)) {
+    errors.push('Esta matriz ya tiene otro seguimiento vinculado. Revisa cuál corresponde.');
+  }
+  if (cleanReference(followup.topic) !== cleanReference(matrix.topic)) warnings.push('Los temas difieren. El caso mostrará el tema de la matriz.');
+  if (!actualOffice(followup.office)) warnings.push('El seguimiento no tiene oficio de ingreso registrado.');
+  else if (cleanReference(followup.office) === cleanReference(matrix.office)) warnings.push('Las dos etapas tienen el mismo oficio de ingreso.');
+  if (!matrixKey(followup.matrix) || matrixKey(followup.matrix) !== matrixKey(matrix.matrix)) {
+    issues.push('El número de matriz de origen está vacío o difiere del seleccionado.');
+  }
+  if (!cleanReference(followup.origin) || cleanReference(followup.origin) !== cleanReference(matrix.responseOffice)) {
+    issues.push('El oficio de la matriz enviada está vacío o difiere del oficio de respuesta de la matriz.');
+  }
+  const key = JSON.stringify([matrix.id,matrix.topic,matrix.assigned,matrix.office,followup.topic,followup.office,warnings,issues]);
+  return {errors,warnings,issues,key};
+}
+function linkage() {
+  const followups = data.cases.filter(isFollowupStage).sort(byCorrelative);
+  const rows = followups.map(record => {
+    const candidates = reviewCandidates(record);
+    const current = candidates.find(item => item.record.id === record.sourceMatrixId)?.record;
+    const suggested = suggestedMatrix(record,candidates);
+    const review = reviewLink(current ?? suggested,record);
+    const complete = current && !review.errors.length &&
+      (!(review.warnings.length || review.issues.length) || record.linkReview === review.key);
+    const label = complete ? 'Vinculado' : current ? 'Vínculo por revisar' :
+      !suggested ? 'Elegir matriz' : review.errors.length || review.warnings.length || review.issues.length ? 'Requiere revisión' : 'Coincidencia encontrada';
+    return {record,complete,label,current,suggested};
+  });
+  const count = rows.filter(row => row.complete).length;
+  return `<section class="card"><p>${count} de ${rows.length} seguimientos vinculados y revisados.</p>
+    ${rows.sort((a,b) => Number(Boolean(a.complete)) - Number(Boolean(b.complete))).map(({record,complete,label,current,suggested}) =>
+      `<article class="person row"><div><strong>${escape(stageReference(record))} · ${escape(record.topic)}</strong>
+        <small>${escape(label)}${(current || suggested) ? ' · ' + escape(stageReference(current || suggested)) : ''}</small></div>
+        <button type="button" class="action ${complete ? '' : 'primary'}" data-review-link="${escape(record.id)}">Revisar vínculo</button></article>`).join('')}
+    ${!rows.length ? '<p class="empty">Aún no hay seguimientos registrados.</p>' : ''}</section>`;
+}
+function goToLinkReview(id) {
+  if (!canManage() || !isFollowupStage(recordById(id) ?? {})) return;
+  view = 'linkage';
+  render();
+  window.scrollTo(0,0);
+  openLinkReview(id);
+}
+function openLinkReview(id, selected = '') {
+  const record = data.cases.find(stage => stage.id === id && isFollowupStage(stage));
+  if (!canManage() || view !== 'linkage' || !record) return;
+  const candidates = reviewCandidates(record);
+  const choice = selected || suggestedMatrix(record,candidates)?.id || '';
+  openForm('Revisar vínculo', `<label>Matriz de origen<select name="matrixId" required>
+    <option value="">Seleccionar matriz</option>${candidates.map(({record:matrix,hits}) =>
+      `<option value="${escape(matrix.id)}" ${choice === matrix.id ? 'selected' : ''}>${escape(stageReference(matrix) + ' · ' + matrix.topic + (hits.length ? ' (' + hits.join(', ') + ')' : ''))}</option>`).join('')}
+    </select></label><section id="link-preview" aria-live="polite"></section>`, (form,values) => {
+    const matrix = candidates.find(item => item.record.id === values.matrixId)?.record;
+    const review = reviewLink(matrix,record);
+    if (review.errors.length || ((review.warnings.length || review.issues.length) && values.reviewed !== 'on')) {
+      form.querySelector('.error').textContent = 'Corrige los errores o confirma que revisaste las observaciones.';
+      return;
+    }
+    const update = {...record,sourceMatrixId:matrix.id,linkReview:review.key};
+    if (values.sync === 'on') {
+      update.matrix = matrix.matrix || record.matrix;
+      update.origin = matrixResponse(matrix.responseOffice) || matrix.responseOffice || record.origin;
+      update.linkReview = reviewLink(matrix,update).key;
+    }
+    void save({...data,cases:data.cases.map(stage => stage.id === id ? update : stage)}, 'Seguimiento vinculado al caso.');
+  }, record.sourceMatrixId ? `<button type="button" class="action danger" data-unlink-stage="${escape(id)}">Desvincular</button>` : '');
+  const form = dialog.querySelector('form');
+  const select = form.elements.matrixId;
+  const submit = form.querySelector('[type="submit"]');
+  submit.textContent = 'Confirmar vínculo';
+  const preview = form.querySelector('#link-preview');
+  const draw = () => {
+    const matrix = candidates.find(item => item.record.id === select.value)?.record;
+    const {errors,warnings,issues} = reviewLink(matrix,record);
+    const facts = stage => `<div><h3>${stageName(stage)}</h3><p>${escape(stage.topic)}</p>${stageFacts(stage)}
+      <button type="button" class="action" data-edit-case="${escape(stage.id)}">Editar ${isFollowupStage(stage) ? 'seguimiento' : 'matriz'}</button></div>`;
+    preview.innerHTML = `<div class="link-comparison">${matrix ? facts(matrix) : ''}${facts(record)}</div>
+      ${errors.length ? `<ul class="error">${errors.map(text => `<li>${escape(text)}</li>`).join('')}</ul>` : ''}
+      ${warnings.length || issues.length ? `<ul>${[...warnings,...issues].map(text => `<li>${escape(text)}</li>`).join('')}</ul>
+        ${issues.length && (matrix?.matrix || matrix?.responseOffice) ? '<label class="link-checkbox"><input type="checkbox" name="sync"> Actualizar las referencias de origen con los datos de la matriz seleccionada</label>' : ''}
+        <label class="link-checkbox"><input type="checkbox" name="reviewed" required> Revisé las observaciones y confirmo el vínculo</label>` : ''}`;
+    submit.disabled = errors.length > 0;
+    form.querySelector('.error').textContent = '';
+  };
+  select.addEventListener('change',draw);
+  draw();
 }
 const isFinalizedMatrix = record => record.closed && ['matrix','research'].includes(typeOf(record)?.mode ?? 'matrix');
 function existingFollowup(source) {
@@ -902,11 +1117,13 @@ function render() {
     ? ['Mis casos', 'Consulta y actualiza los casos que tienes asignados.'] :
     !canManage() && view === 'dashboard' ? ['Dashboard global', 'Consulta los indicadores y la carga de trabajo de todo el equipo.'] : views[view];
   const action = !canManage() || ['people','reports'].includes(view) ? '' :
+    view === 'linkage' ? '<button type="button" class="action" data-view="cases">Volver a casos</button>' :
     view === 'minutes' ? '<button type="button" class="action" data-minute-report>Reporte de minutas</button>' :
-    '<button class="action primary" data-edit-case="">+ Nuevo caso</button>' + (view === 'cases' ? ' <button class="action" data-csv>Importar Excel</button>' : '');
+    '<button class="action primary" data-edit-case="">+ Nuevo caso</button>' + (view === 'cases'
+      ? ' <button class="action" data-view="linkage">Vincular seguimientos</button> <button class="action" data-csv>Importar Excel</button>' : '');
   main.innerHTML = `<header><div><div class="eyebrow">Gestión de Riesgos</div><h1 tabindex="-1">${title}</h1><p>${description}</p></div>${action ? `<div class="header-actions">${action}</div>` : ''}</header>
     ${importButton}
-    ${({ dashboard, cases, calendar:agenda, people, reports, minutes:minutesView.render })[view]()}`;
+    ${({ dashboard, cases, linkage, calendar:agenda, people, reports, minutes:minutesView.render })[view]()}`;
   if (view === 'cases') filteredCases();
 }
 async function saveAnalystCase(record, values, form) {
@@ -967,8 +1184,9 @@ function startFollowup(id) {
   if (!canManage()) return;
   const source = data.cases.find(record => record.id === id);
   if (!source || !isFinalizedMatrix(source)) return;
-  const linked = existingFollowup(source);
-  if (linked) { caseEditor(linked.id); return; }
+  const linked = existingFollowup(source) ?? suggestedFollowup(source);
+  if (linked?.sourceMatrixId) { openTimeline(source.id); return; }
+  if (linked) { goToLinkReview(linked.id); return; }
   const type = sortedCatalog('types').find(item => item.mode === 'followup' && item.active);
   if (!type) { notify('Activa un tipo de seguimiento en Catálogos.'); return; }
   if (!matrixResponse(source.responseOffice)) {
@@ -1060,8 +1278,8 @@ function caseEditor(id, source = null, message = '') {
   const existing = data.cases.find(record => record.id === id);
   if (analyst && !existing) return;
   const draft = source ? {
-    sourceMatrixId: source.id, office: source.office, number: source.number, matrix: source.matrix,
-    topic: source.topic, person: source.person, department: source.department, notes: source.notes,
+    sourceMatrixId: source.id, office: '', number: source.number, matrix: source.matrix,
+    topic: source.topic, person: source.person, department: source.department, notes: '',
     origin: matrixResponse(source.responseOffice), assigned: today(),
     type: sortedCatalog('types').find(item => item.mode === 'followup' && item.active)?.id
   } : { assigned: today() };
@@ -1088,9 +1306,10 @@ function caseEditor(id, source = null, message = '') {
       <button type="button" class="action primary" data-resolve-closure="approve">Confirmar cierre</button></div>` : ''}
     </section>` : record.closureRejection && !record.closed ? `<p class="edit-scope">Cierre devuelto${record.closureRejection.reason ? ' · ' + escape(record.closureRejection.reason) : ''}.</p>` : ''}
     ${message ? `<p class="edit-scope">${escape(message)}</p>` : ''}
+    ${existing ? `<button type="button" class="action" data-case-timeline="${escape(id)}">Ver línea de tiempo</button>` : ''}
     ${parent ? `<p class="edit-scope">Matriz de origen <strong>${escape(parent.matrix || parent.number || parent.topic)}</strong></p>` : ''}
     ${analyst ? '<p class="edit-scope">Puedes editar el tema, la dependencia solicitante y las observaciones.</p>' : ''}
-    <div class="fields">${field('office', 'Oficio de ingreso', 100, !record.historical && !record.sourceMatrixId)}${field('number', 'Número de caso', 100, !record.historical && !record.sourceMatrixId)}</div>
+    <div class="fields">${field('office', 'Oficio de ingreso', 100, Boolean(source) || (!record.historical && !record.sourceMatrixId))}${field('number', 'Número de caso', 100, !record.historical && !record.sourceMatrixId)}</div>
     ${field('matrix', 'Número de matriz', 100, false)}
     <label id="followup-number-field" hidden>Correlativo de seguimiento
       <input name="followupNumber" maxlength="100" value="${escape(record.followupNumber)}" placeholder="Automático al guardar">
@@ -1163,9 +1382,12 @@ function caseEditor(id, source = null, message = '') {
         error.textContent = 'La fecha de cierre debe estar entre la asignación y hoy.'; return;
       }
       if ((!record.historical && !record.sourceMatrixId && (!office || !number)) || !topic) { error.textContent = 'Completa el oficio, el número de caso y el tema.'; return; }
+      if (source && (!actualOffice(office) || cleanReference(office) === cleanReference(source.office))) {
+        error.textContent = 'Ingresa el oficio de ingreso propio del seguimiento.'; return;
+      }
       if (!mode || ((department || (!record.historical && !record.sourceMatrixId)) && !entryOf('departments', department))) { error.textContent = 'Selecciona el tipo de caso y la dependencia solicitante.'; return; }
       if (mode === 'research' && !entryOf('researchers', researcher)) { error.textContent = 'Selecciona el responsable de investigación.'; return; }
-      if (mode === 'followup' && !origin) { error.textContent = 'Indica el oficio de respuesta de la matriz con el formato ST/DIPT/DRIGCT No. 123.'; return; }
+      if (mode === 'followup' && !origin && !existing) { error.textContent = 'Indica el oficio de respuesta de la matriz con el formato ST/DIPT/DRIGCT No. 123.'; return; }
       if (due && due < assigned) { error.textContent = 'El plazo debe ser igual o posterior a la asignación.'; return; }
       if (matrix && data.cases.some(item => item.id !== id && normalize(item.matrix ?? '') === normalize(matrix) &&
           mode !== 'followup' && caseMode(item) !== 'followup')) {
@@ -1175,11 +1397,24 @@ function caseEditor(id, source = null, message = '') {
         (mode === 'followup' ? normalize(item.office) === normalize(office) : typeOf(item)?.mode !== 'followup' || normalize(item.office) === normalize(office)))) {
         error.textContent = 'Ya existe un registro con el mismo número de caso para esta asignación.'; return;
       }
-      if (source && existingFollowup(source)) {
+      if (source && (existingFollowup(source) || suggestedFollowup(source))) {
         error.textContent = 'Esta matriz ya tiene un seguimiento.'; return;
       }
       const item = { ...record, id: id || crypto.randomUUID(), office, number, matrix, followupNumber, topic, person, assigned, due,
         type, department, researcher, origin, closed, closedAt, responseOffice, closureRejection:closed ? null : record.closureRejection, notes: values.notes.trim() };
+      const children = existing ? linkedStages(id) : [];
+      if (children.length && !['matrix','research'].includes(mode)) {
+        error.textContent = 'Desvincula los seguimientos antes de cambiar el tipo de la matriz.'; return;
+      }
+      if (source || (parent && assigned !== existing?.assigned)) {
+        if (!parent.closed || !isCalendarDate(parent.closedAt) || assigned < parent.closedAt) {
+          error.textContent = 'La asignación del seguimiento debe ser igual o posterior al cierre de la matriz.'; return;
+        }
+      }
+      if (children.length && (closed !== existing.closed || closedAt !== (existing.closedAt ?? '')) &&
+          (!closed || !closedAt || children.some(child => child.assigned && child.assigned < closedAt))) {
+        error.textContent = 'El cierre de la matriz debe ser previo o igual a la asignación de sus seguimientos.'; return;
+      }
       save({ ...data, cases: existing ? data.cases.map(entry => entry.id === id ? item : entry) : [...data.cases, item] }, 'Caso guardado.');
     }, existing && !analyst && !adminReview ? `${followupButton}<button type="button" class="action danger" data-delete-case="${escape(id)}">Eliminar</button>` : '');
   const typeSelect = dialog.querySelector('[name="type"]');
@@ -1457,7 +1692,7 @@ document.addEventListener('click', event => {
     window.scrollTo(0,0);
     main.querySelector('h1')?.focus({preventScroll:true});
   }
-  if ('drillKind' in dataset && view === 'dashboard' && ['people','departments','types'].includes(dataset.drillKind)) {
+  if ('drillKind' in dataset && view === 'dashboard' && ['people','departments','types','threads'].includes(dataset.drillKind)) {
     pendingFilter = '';
     drillFilter = {kind:dataset.drillKind, label:dataset.drillLabel};
     const type = dataset.drillKind === 'types'
@@ -1474,7 +1709,7 @@ document.addEventListener('click', event => {
   }
   if ('caseTab' in dataset && view === 'cases' && (dataset.caseTab === '' || Object.hasOwn(caseCategories,dataset.caseTab))) {
     caseTab = dataset.caseTab;
-    if (drillFilter?.kind === 'types') {
+    if (['types','threads'].includes(drillFilter?.kind)) {
       drillFilter = null;
       render();
       [...main.querySelectorAll('[data-case-tab]')].find(tab => tab.dataset.caseTab === caseTab)?.focus();
@@ -1509,14 +1744,28 @@ document.addEventListener('click', event => {
     main.querySelector('h1')?.focus({preventScroll:true});
   }
   if ('retryMinutes' in dataset) void refreshReportMinutes(true);
+  if ('caseTimeline' in dataset) openTimeline(dataset.caseTimeline);
+  if ('goLinkReview' in dataset) goToLinkReview(dataset.goLinkReview);
+  if ('reviewLink' in dataset) openLinkReview(dataset.reviewLink);
+  if (canManage() && view === 'linkage' && 'unlinkStage' in dataset) {
+    const record = recordById(dataset.unlinkStage);
+    if (record && isFollowupStage(record) && record.sourceMatrixId &&
+        confirm('¿Desvincular el seguimiento? Podrás revisar y corregir su matriz de origen.')) {
+      const update = {...record,sourceMatrixId:null,linkReview:null};
+      void save({...data,cases:data.cases.map(stage => stage.id === record.id ? update : stage)},'Seguimiento desvinculado.');
+    }
+  }
   if ('resolveClosure' in dataset) resolveClosure(dataset.resolveClosure);
   if ('startFollowup' in dataset) startFollowup(dataset.startFollowup);
   if ('editCase' in dataset) caseEditor(dataset.editCase);
   if (canManage() && 'csv' in dataset) openCsvImport();
   if (canManage() && 'catalog' in dataset) catalogEditor(dataset.catalog, dataset.entry);
   if ('cancel' in dataset) dialog.close();
-  if (canManage() && 'deleteCase' in dataset && confirm('¿Eliminar este caso permanentemente?')) {
-    save({ ...data, cases: data.cases.filter(record => record.id !== dataset.deleteCase) }, 'Caso eliminado.');
+  if (canManage() && 'deleteCase' in dataset) {
+    if (linkedStages(dataset.deleteCase).length) showSaveError('Desvincula el seguimiento antes de eliminar la matriz.');
+    else if (confirm('¿Eliminar esta etapa permanentemente?')) {
+      void save({ ...data, cases: data.cases.filter(record => record.id !== dataset.deleteCase) }, 'Etapa eliminada.');
+    }
   }
   if ('agenda' in dataset && view === 'calendar' && ['pending','calendar'].includes(dataset.agenda)) {
     agendaView = dataset.agenda;

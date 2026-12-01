@@ -248,3 +248,14 @@ button.dashboard-chart-action .chart-caption>span{color:inherit;text-decoration:
   aside:not(.analyst-nav) nav { grid-template-columns: repeat(6,minmax(0,1fr)); }
   aside:not(.analyst-nav) nav button { font-size: clamp(.59rem,2vw,.8rem); }
 }
+
+.case-timeline{list-style:none;margin:16px 0;padding:0 0 0 16px;border-inline-start:2px solid #c5d5f2}
+.case-timeline li+li{margin-top:18px;border-top:1px solid var(--line);padding-top:14px}
+.case-timeline h3,.link-comparison h3{font-size:1rem;margin:0}
+.stage-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;margin:10px 0}
+.stage-facts dt{color:var(--muted);font-size:.8rem}
+.stage-facts dd{margin:0;overflow-wrap:anywhere}
+.link-comparison{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:12px}
+.link-comparison>div{background:#f4f7fd;border:1px solid var(--line);border-radius:12px;padding:10px;overflow-wrap:anywhere}
+.link-checkbox{display:flex;align-items:start;gap:8px;margin:10px 0}
+.link-checkbox input{width:16px;height:16px;min-height:0;margin:2px 0}
