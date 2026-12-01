@@ -230,21 +230,3 @@ button.dashboard-chart-action .chart-caption>span{color:inherit;text-decoration:
 .agenda-review{border-inline-start-color:#8968bc}
 .closure-review{display:grid;gap:8px;padding:12px;border:1px solid #d9ccf0;border-radius:12px;background:#f6f0ff;color:#4e317a}
 .closure-review p{color:#4e426a}
-
-.minutes-toolbar { align-items: end; }
-.minutes-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: 16px 0; }
-.minutes-heading h2 { text-transform: capitalize; }
-.minutes-toolbar + .error { margin-bottom: 12px; }
-.minutes-heading ~ .table-scroll { position: relative; }
-.minutes-table { width: 100%; min-width: 650px; border-collapse: collapse; }
-.minutes-table th, .minutes-table td { border-bottom: 1px solid var(--line); padding: 11px 10px; text-align: left; vertical-align: top; }
-.minutes-table th { color: #213b73; background: #edf3ff; }
-.minutes-table :is(td,th):nth-child(-n+3) { white-space: nowrap; }
-.minutes-table td:nth-child(4) { min-width: 175px; overflow-wrap: anywhere; }
-.minutes-actions { margin-top: 16px; }
-.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-@media(max-width:800px) {
-  aside.analyst-nav nav { grid-template-columns: repeat(4,minmax(0,1fr)); }
-  aside:not(.analyst-nav) nav { grid-template-columns: repeat(6,minmax(0,1fr)); }
-  aside:not(.analyst-nav) nav button { font-size: clamp(.59rem,2vw,.8rem); }
-}
