@@ -1,3 +1,4 @@
+import { createMinutesView } from './minutas.js?v=23';
 'use strict';
 const main = document.querySelector('#main');
 const dialog = document.querySelector('#dialog');
@@ -11,8 +12,7 @@ const catalogLabels = {
 const typeDetails = {
   matrix: 'Matriz',
   research: 'Investigación',
-  followup: 'Seguimiento',
-  minuta: 'Minuta'
+  followup: 'Seguimiento'
 };
 const initial = {
   people: ['Luis Menendez', 'Julio Hernández', 'Renato Escobar', 'Roger González', 'Andrés López']
@@ -28,8 +28,7 @@ const initial = {
   types: [
     { id: 'matrix', name: 'Matriz de Riesgos', mode: 'matrix', active: true },
     { id: 'research', name: 'Investigación con Matriz de Riesgos', mode: 'research', active: true },
-    { id: 'followup', name: 'Seguimiento de Matriz de Riesgos', mode: 'followup', active: true },
-    { id: 'minuta', name: 'Minuta', mode: 'minuta', active: true }
+    { id: 'followup', name: 'Seguimiento de Matriz de Riesgos', mode: 'followup', active: true }
   ],
   cases: []
 };
@@ -57,6 +56,7 @@ const views = {
   dashboard: ['Dashboard', 'Consulta la carga de trabajo y los próximos vencimientos.'],
   cases: ['Casos', 'Registra, asigna y actualiza los casos de riesgos.'],
   calendar: ['Agenda', 'Consulta lo que requiere atención y las fechas del equipo.'],
+  minutes: ['Minutas', 'Registra las reuniones y consulta el orden cronológico del mes.'],
   reports: ['Reportes', 'Consulta los informes y guárdalos como PDF.'],
   people: ['Catálogos', 'Administra los tipos de caso, responsables y dependencias solicitantes.']
 };
@@ -77,6 +77,7 @@ function defaultReport() {
   return {mode:'monthly',month,start:month + '-01',end,person:'',department:'',type:'',details:true,notes:false};
 }
 let reportSettings = defaultReport();
+let reportMinutes = null;
 let noticeTimer;
 const dateFormat = new Intl.DateTimeFormat('es-GT', { dateStyle: 'medium', timeZone: 'UTC' });
 const monthFormat = new Intl.DateTimeFormat('es-GT', { month: 'long', year: 'numeric', timeZone: 'UTC' });
@@ -87,14 +88,11 @@ const formatDate = value => value ? dateFormat.format(new Date(value + 'T00:00:0
 const entryOf = (group, id) => data[group].find(entry => entry.id === id);
 const nameOf = id => entryOf('people', id)?.name ?? 'Sin analista';
 const typeOf = record => entryOf('types', record.type ?? 'matrix');
-const typeMode = entry => entry && (/^minutas?(?: de reunion(?:es)?)?$/.test(normalize(entry.name.trim()))
-  ? 'minuta' : entry.mode);
-const caseMode = record => typeMode(typeOf(record)) ?? 'matrix';
+const caseMode = record => typeOf(record)?.mode ?? 'matrix';
 const caseCategories = {
   matrix: 'Matrices',
   research: 'Investigaciones con matriz',
-  followup: 'Seguimientos',
-  minuta: 'Minutas'
+  followup: 'Seguimientos'
 };
 function correlate(value) {
   const match = /^(MRT|SEG)-(\d{1,9})-(\d{4})$/i.exec((value ?? '').trim());
@@ -119,25 +117,13 @@ function sequenceMarks(...snapshots) {
   return marks;
 }
 const formatSequence = (prefix, sequence, year) => `${prefix}-${String(sequence).padStart(2,'0')}-${year}`;
-function caseIdentifier(record) {
-  const mode = caseMode(record);
-  if (mode === 'minuta') return record.number;
-  return mode === 'followup' ? record.followupNumber : record.matrix;
-}
-const caseSequence = record => caseMode(record) === 'minuta' ? null : correlate(caseIdentifier(record));
+const caseIdentifier = record => caseMode(record) === 'followup' ? record.followupNumber : record.matrix;
 const compareNames = new Intl.Collator('es-GT', {sensitivity:'base', numeric:true}).compare;
 const sortedCatalog = group => [...data[group]].sort((a,b) => compareNames(a.name,b.name));
 const catalogOptions = (group, selected) => sortedCatalog(group)
   .filter(entry => entry.active || entry.id === selected)
   .map(entry => `<option value="${escape(entry.id)}" ${entry.id === selected ? 'selected' : ''}>${escape(entry.name)}${entry.active ? '' : ' (inactivo)'}</option>`).join('');
 const normalize = value => value.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
-function withMinutesType(snapshot) {
-  if (snapshot.types.some(entry => typeMode(entry) === 'minuta')) return snapshot;
-  const minuta = initial.types.find(entry => entry.mode === 'minuta');
-  let id = minuta.id;
-  while (snapshot.types.some(entry => entry.id === id)) id += '-tipo';
-  return { ...snapshot, types: [...snapshot.types, { ...minuta, id }] };
-}
 const sortDue = (a, b) => (a.due || '9999').localeCompare(b.due || '9999') || (a.number ?? '').localeCompare(b.number ?? '');
 function today() {
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -145,6 +131,10 @@ function today() {
   }).formatToParts();
   return ['year', 'month', 'day'].map(key => parts.find(part => part.type === key).value).join('-');
 }
+const minutesView = createMinutesView({
+  main, dialog, getClient: () => client, isAdmin: canManage, isVisible: () => ready && view === 'minutes',
+  redraw: render, openForm, notify, escape, formatDate, monthFormat, today,
+});
 function daysLeft(due) {
   return (Date.parse(due) - Date.parse(today())) / 86400000;
 }
@@ -223,11 +213,12 @@ async function loadWorkspace({ quiet = false } = {}) {
     role = nextRole;
     analystCatalogId = membership.data.catalog_id;
     data = (admin ? result.data?.payload : result.data) ?? initial;
-    if (admin) data = withMinutesType(data);
     if (!admin && globalDashboard.departments.length) data = { ...data, departments: globalDashboard.departments };
     revision = admin ? result.data?.revision ?? null : null;
     ready = true;
     render();
+    if (view === 'minutes') void minutesView.refresh();
+    if (view === 'reports') void refreshReportMinutes(true);
   } catch {
     if (request !== generation) return;
     if (ready) {
@@ -261,6 +252,8 @@ function activateSession(session) {
   agendaView = 'pending';
   agendaPerson = '';
   reportSettings = defaultReport();
+  reportMinutes = null;
+  minutesView.reset();
   if (dialog.open) dialog.close();
   document.querySelector('#notice').textContent = '';
   if (!account) {
@@ -284,7 +277,7 @@ async function save(next, message) {
   const request = generation;
   const version = revision;
   const owner = account.id;
-  next = { ...withMinutesType(next), sequenceMarks: sequenceMarks(data,next) };
+  next = { ...next, sequenceMarks: sequenceMarks(data,next) };
   let conflict = false;
   try {
     const table = client.from('risk_workspace');
@@ -340,7 +333,7 @@ function caseRows(records, empty) {
         ${record.closedAt ? badge('Cierre', formatDate(record.closedAt), 'closed') : ''}
       </span>
       <span class="case-badges case-document-badges">
-        ${record.number && mode !== 'minuta' ? badge('Caso', record.number, 'neutral') : ''}
+        ${record.number ? badge('Caso', record.number, 'neutral') : ''}
         ${record.office ? badge('Oficio', record.office, 'neutral') : ''}
         ${mode === 'followup' && record.matrix ? badge('Matriz de origen', record.matrix, 'neutral') : ''}
         ${record.researcher ? badge('Investigación', entryOf('researchers', record.researcher)?.name ?? 'Sin asignar', 'department') : ''}
@@ -355,7 +348,7 @@ const caseGroupLabel = (kind, record) => {
   return entryOf('departments', record.department)?.name ?? 'Sin dependencia registrada';
 };
 function byCorrelative(a,b) {
-  const first = caseSequence(a), second = caseSequence(b);
+  const first = correlate(caseIdentifier(a)), second = correlate(caseIdentifier(b));
   if (first && second) return Number(second.year) - Number(first.year) ||
     second.sequence - first.sequence || compareNames(first.prefix,second.prefix) || compareNames(a.topic ?? '',b.topic ?? '');
   if (first || second) return first ? -1 : 1;
@@ -364,7 +357,7 @@ function byCorrelative(a,b) {
 const caseOrders = {
   correlativo: ['Correlativo ↓', byCorrelative],
   ascendente: ['Correlativo ↑', (a,b) =>
-    Boolean(caseSequence(a)) !== Boolean(caseSequence(b)) ? byCorrelative(a,b) : byCorrelative(b,a)],
+    Boolean(correlate(caseIdentifier(a))) !== Boolean(correlate(caseIdentifier(b))) ? byCorrelative(a,b) : byCorrelative(b,a)],
   analista: ['Analista A–Z', (a,b) => compareNames(nameOf(a.person),nameOf(b.person)) || byCorrelative(a,b)],
   tema: ['Tema A–Z', (a,b) => compareNames(a.topic ?? '',b.topic ?? '') || byCorrelative(a,b)],
   plazo: ['Plazo más próximo', sortDue],
@@ -501,11 +494,10 @@ function matrixResponse(value) {
   const match = /^ST\s*\/\s*DIPT\s*\/\s*DRIGCT\s+No\.?\s*(\d+)$/i.exec((value ?? '').trim());
   return match ? `ST/DIPT/DRIGCT No. ${match[1]}` : '';
 }
-const isMatrix = record => ['matrix','research'].includes(caseMode(record));
-const isFinalizedMatrix = record => record.closed && isMatrix(record);
+const isFinalizedMatrix = record => record.closed && ['matrix','research'].includes(typeOf(record)?.mode ?? 'matrix');
 function existingFollowup(source) {
   const office = matrixResponse(source.responseOffice);
-  return data.cases.find(item => caseMode(item) === 'followup' &&
+  return data.cases.find(item => typeOf(item)?.mode === 'followup' &&
     (item.sourceMatrixId === source.id || (!item.sourceMatrixId && office && matrixResponse(item.origin) === office &&
       ((source.matrix && item.matrix === source.matrix) || (source.number && item.number === source.number &&
         (!source.matrix || !item.matrix))))));
@@ -562,7 +554,7 @@ function calendar() {
   }
   for (const events of byDate.values()) events.sort((a,b) => a.label === b.label ? sortDue(a.record,b.record) : ['Plazo','Cierre','Iniciar seguimiento'].indexOf(a.label) - ['Plazo','Cierre','Iniciar seguimiento'].indexOf(b.label));
   const entries = ({record, label}) => {
-    const mode = caseMode(record);
+    const mode = typeOf(record)?.mode ?? 'matrix';
     const office = label === 'Plazo' ? record.office : record.responseOffice;
     const reference = office || record.matrix || record.number || 'Sin oficio';
     const reminder = label === 'Iniciar seguimiento';
@@ -596,7 +588,7 @@ function people() {
     `<section class="card"><div class="row section-title"><h2>${label}</h2>
       <button class="action" data-catalog="${group}" data-entry="">Añadir</button></div>
       ${sortedCatalog(group).map(entry => `<article class="person row"><div><strong>${escape(entry.name)}</strong>
-        <small>${entry.active ? 'Activo' : 'Inactivo'}${group === 'types' ? ' · ' + typeDetails[typeMode(entry)] : ''}</small></div>
+        <small>${entry.active ? 'Activo' : 'Inactivo'}${entry.mode ? ' · ' + typeDetails[entry.mode] : ''}</small></div>
         <button class="action" data-catalog="${group}" data-entry="${escape(entry.id)}" aria-label="Editar ${escape(entry.name)}">Editar</button></article>`).join('')}</section>`).join('')}</div>`;
 }
 const reportModes = {monthly:'Mensual', historical:'Histórico completo', open:'Casos abiertos', deliveries:'Entregas por rango de fechas'};
@@ -650,8 +642,7 @@ function reportBreakdown(rows, kind, title, column, mode) {
   }
   const entries = [...grouped].sort(([a,av],[b,bv]) => bv.total-av.total || compareNames(a,b));
   const maximum = entries[0]?.[1].total || 1;
-  const columns = mode === 'deliveries' ? [['Entregas','total']]
-    : mode === 'open' ? [['Abiertos','pending'],['Vencidos','overdue'],['Sin plazo','undated']]
+  const columns = mode === 'open' ? [['Abiertos','pending'],['Vencidos','overdue'],['Sin plazo','undated']]
     : mode === 'historical' ? [['Total','total'],['Finalizados','closed'],['Abiertos','pending']]
     : [['Asignados','assigned'],['Finalizados','closed'],['Pendientes','pending']];
   return `<section class="report-block"><h3>${title}</h3>${entries.length ?
@@ -671,35 +662,95 @@ function reportHeader(title, settings, period, summary) {
     <div class="report-stats">${summary.map(([label,value],index) =>
       `<div class="report-indicator report-indicator-${index}"><span>${label}</span><strong>${value}</strong></div>`).join('')}</div>`;
 }
+const validDeliveryRange = ({start,end}) =>
+  isCalendarDate(start) && start >= '1900-01-01' && isCalendarDate(end) && start <= end && end <= today();
+const needsMinutes = settings => (!settings.type || settings.type === 'minuta') && !settings.department;
+const minutesRangeKey = ({start,end}) => start + '/' + end;
+
+async function refreshReportMinutes(force = false) {
+  const settings = reportSettings;
+  if (!ready || !canManage() || view !== 'reports' || settings.mode !== 'deliveries' ||
+      !validDeliveryRange(settings) || !needsMinutes(settings)) return;
+  const key = minutesRangeKey(settings);
+  if (!force && reportMinutes?.key === key) return;
+  const request = {key, rows:null, error:false};
+  const activeClient = client;
+  reportMinutes = request;
+  updateReportPreview(main.querySelector('#report-settings'));
+  const rows = [];
+  const periods = [];
+  for (let date = new Date(settings.start.slice(0,7) + '-01T00:00:00Z');
+      date.toISOString().slice(0,7) <= settings.end.slice(0,7); date.setUTCMonth(date.getUTCMonth() + 1)) {
+    periods.push(date.toISOString().slice(0,10));
+  }
+  try {
+    for (let i = 0; i < periods.length; i += 6) {
+      if (reportMinutes !== request) return;
+      const results = await Promise.all(periods.slice(i,i + 6).map(p_period =>
+        activeClient.rpc('risk_minutas_snapshot', {p_period})));
+      for (const result of results) {
+        if (result.error || !Array.isArray(result.data?.minutes)) throw new Error('Minutas no disponibles');
+        rows.push(...result.data.minutes.filter(entry =>
+          isCalendarDate(entry.date) && entry.date >= settings.start && entry.date <= settings.end));
+      }
+    }
+    request.rows = rows;
+  } catch {
+    request.error = true;
+  }
+  if (reportMinutes === request && view === 'reports' && canManage()) {
+    updateReportPreview(main.querySelector('#report-settings'));
+  }
+}
+
 function deliveriesPreview(settings) {
   const {start,end} = settings;
-  if (!isCalendarDate(start) || !isCalendarDate(end) || start > end || end > today()) {
-    return '<p class="empty" role="status">Selecciona un rango válido. La fecha inicial debe ser igual o anterior a la final y la fecha final no puede ser posterior a hoy.</p>';
+  if (!validDeliveryRange(settings)) {
+    return '<p class="empty" role="status">Selecciona un rango válido entre 1900 y hoy. La fecha inicial debe ser igual o anterior a la final.</p>';
   }
-  const scope = reportScope(settings);
+  const includeMinutes = needsMinutes(settings);
+  const loaded = reportMinutes?.key === minutesRangeKey(settings) ? reportMinutes : null;
+  if (includeMinutes && !loaded?.rows) {
+    return loaded?.error
+      ? '<p class="empty" role="alert">No se pudieron consultar las minutas. <button type="button" class="action" data-retry-minutes>Reintentar</button></p>'
+      : '<p class="empty" role="status">Consultando las minutas del rango seleccionado…</p>';
+  }
+  const scope = reportScope(settings).filter(record => ['matrix','research','followup'].includes(caseMode(record)));
   const deliveries = scope.filter(record => record.closed && isCalendarDate(record.closedAt) &&
-    record.closedAt >= start && record.closedAt <= end);
+    record.closedAt >= start && record.closedAt <= end).map(record => ({
+      date:record.closedAt, type:caseGroupLabel('types',record), person:nameOf(record.person),
+      reference:[caseIdentifier(record) || record.number,record.topic].filter(Boolean).join(' · '),
+      mode:caseMode(record), office:record.responseOffice, notes:record.notes
+    }));
+  if (includeMinutes) {
+    const person = settings.person ? normalize(nameOf(settings.person).trim()) : '';
+    for (const entry of loaded.rows) {
+      if (person && (entry.personId && entry.personGroup
+        ? entry.personGroup !== 'people' || entry.personId !== settings.person : normalize(entry.person.trim()) !== person)) continue;
+      deliveries.push({date:entry.date,type:'Minuta',person:entry.person,mode:'minuta',
+        reference:`DRIGCT-RT-${entry.number}-${entry.date.slice(0,4)} · ${entry.topic}`});
+    }
+  }
   const undated = scope.filter(record => record.closed && !isCalendarDate(record.closedAt)).length;
   const summary = [
-    ['Minutas entregadas', deliveries.filter(record => caseMode(record) === 'minuta').length],
-    ['Matrices de riesgos entregadas', deliveries.filter(isMatrix).length],
-    ['Seguimientos entregados', deliveries.filter(record => caseMode(record) === 'followup').length],
+    ['Minutas registradas', deliveries.filter(row => row.mode === 'minuta').length],
+    ['Matrices de riesgos entregadas', deliveries.filter(row => ['matrix','research'].includes(row.mode)).length],
+    ['Seguimientos entregados', deliveries.filter(row => row.mode === 'followup').length],
     ['Total de entregas', deliveries.length]
   ];
   return `<article class="report-paper">
     ${reportHeader('Informe de entregas', settings, escape(formatDate(start)) + ' al ' + escape(formatDate(end)), summary)}
-    <p class="report-note">Se incluyen los casos finalizados cuya fecha de cierre está dentro del rango, incluidos ambos días. Las investigaciones con matriz se cuentan como matrices de riesgos.
+    <p class="report-note">Las minutas se cuentan por su fecha de reunión. Las matrices y seguimientos finalizados se cuentan por su fecha de cierre. Ambos días del rango están incluidos. Las investigaciones con matriz se cuentan como matrices de riesgos.
+      ${settings.department ? 'El filtro de dependencia se aplica a matrices y seguimientos. Las minutas no tienen dependencia registrada y quedan fuera de este filtro.' : ''}
       ${undated ? `Se excluyeron ${undated} cierres sin una fecha válida dentro del alcance seleccionado.` : ''}</p>
     ${deliveries.length === 0 ? '<p class="empty">Sin entregas para el rango y los filtros seleccionados.</p>' : ''}
-    ${!settings.person && deliveries.length ? reportBreakdown(deliveries.map(record =>
-      ({record, assigned:false, closed:true, pending:false})), 'people', 'Entregas por analista', 'Analista', 'deliveries') : ''}
     ${settings.details && deliveries.length ? `<section class="report-block report-details"><h3>Detalle de entregas</h3>
-      <table><thead><tr><th>Fecha de cierre</th><th>Tipo de caso</th><th>Referencia y tema</th><th>Analista</th><th>Oficio de respuesta</th></tr></thead>
-      <tbody>${deliveries.sort((a,b) => b.closedAt.localeCompare(a.closedAt) || byCorrelative(a,b)).map(record => `<tr>
-        <td>${escape(formatDate(record.closedAt))}</td><td>${escape(caseGroupLabel('types',record))}</td>
-        <th scope="row">${escape([caseIdentifier(record) || record.number,record.topic].filter(Boolean).join(' · '))}
-          ${settings.notes && record.notes ? `<p class="report-notes">${escape(record.notes)}</p>` : ''}</th>
-        <td>${escape(nameOf(record.person))}</td><td>${escape(record.responseOffice || '—')}</td></tr>`).join('')}</tbody></table>
+      <table><thead><tr><th>Fecha</th><th>Tipo</th><th>Referencia y tema</th><th>Analista</th><th>Oficio de respuesta</th></tr></thead>
+      <tbody>${deliveries.sort((a,b) => b.date.localeCompare(a.date) || compareNames(a.reference,b.reference)).map(row => `<tr>
+        <td>${escape(formatDate(row.date))}</td><td>${escape(row.type)}</td>
+        <th scope="row">${escape(row.reference)}
+          ${settings.notes && row.notes ? `<p class="report-notes">${escape(row.notes)}</p>` : ''}</th>
+        <td>${escape(row.person)}</td><td>${escape(row.office || '—')}</td></tr>`).join('')}</tbody></table>
     </section>` : ''}
   </article>`;
 }
@@ -784,7 +835,7 @@ function reports() {
   const deliveries = settings.mode === 'deliveries';
   const preview = reportPreview(settings);
   const dateField = (name, label) => `<label ${deliveries ? '' : 'hidden'}>${label}
-    <input name="${name}" type="date" value="${escape(settings[name])}" max="${today()}" required ${deliveries ? '' : 'disabled'}></label>`;
+    <input name="${name}" type="date" value="${escape(settings[name])}" min="1900-01-01" max="${today()}" required ${deliveries ? '' : 'disabled'}></label>`;
   const options = (group,key) => sortedCatalog(group).map(entry =>
     `<option value="${escape(entry.id)}" ${settings[key] === entry.id ? 'selected' : ''}>${escape(entry.name)}</option>`).join('');
   return `<section class="card report-controls"><form id="report-settings">
@@ -797,7 +848,8 @@ function reports() {
       <label>Alcance<select name="person"><option value="">Consolidado del equipo</option>${options('people','person')}</select></label>
       <label>Dependencia<select name="department"><option value="">Todas</option>${options('departments','department')}</select></label>
       <label>Tipo de caso<select name="type"><option value="">Todos</option>${Object.entries(caseCategories).map(([key,label]) =>
-        `<option value="${key}" ${key === settings.type ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
+        `<option value="${key}" ${key === settings.type ? 'selected' : ''}>${label}</option>`).join('')}
+        <option value="minuta" ${deliveries ? '' : 'hidden disabled'} ${settings.type === 'minuta' ? 'selected' : ''}>Minutas</option></select></label>
     </div><div class="report-actions">
       <label><input name="details" type="checkbox" ${settings.details ? 'checked' : ''}> Incluir detalle de casos</label>
       <label><input name="notes" type="checkbox" ${settings.notes ? 'checked' : ''} ${settings.details ? '' : 'disabled'}> Incluir observaciones</label>
@@ -810,6 +862,9 @@ function updateReport(form) {
     form.elements[name].disabled = !visible;
     form.elements[name].parentElement.hidden = !visible;
   }
+  const minutesOption = form.elements.type.querySelector('[value="minuta"]');
+  if (mode !== 'deliveries' && form.elements.type.value === 'minuta') form.elements.type.value = '';
+  minutesOption.hidden = minutesOption.disabled = mode !== 'deliveries';
   const values = new FormData(form);
   reportSettings = {
     ...reportSettings, mode, month: String(form.elements.month.value),
@@ -818,6 +873,11 @@ function updateReport(form) {
     details:values.has('details'), notes:form.elements.notes.checked
   };
   form.elements.notes.disabled = !reportSettings.details;
+  updateReportPreview(form);
+  void refreshReportMinutes();
+}
+function updateReportPreview(form) {
+  if (!form) return;
   const preview = main.querySelector('#report-preview');
   preview.innerHTML = reportPreview(reportSettings);
   form.querySelector('[type="submit"]').disabled = !preview.querySelector('.report-paper');
@@ -842,10 +902,11 @@ function render() {
     ? ['Mis casos', 'Consulta y actualiza los casos que tienes asignados.'] :
     !canManage() && view === 'dashboard' ? ['Dashboard global', 'Consulta los indicadores y la carga de trabajo de todo el equipo.'] : views[view];
   const action = !canManage() || ['people','reports'].includes(view) ? '' :
+    view === 'minutes' ? '<button type="button" class="action" data-minute-report>Reporte de minutas</button>' :
     '<button class="action primary" data-edit-case="">+ Nuevo caso</button>' + (view === 'cases' ? ' <button class="action" data-csv>Importar Excel</button>' : '');
   main.innerHTML = `<header><div><div class="eyebrow">Gestión de Riesgos</div><h1 tabindex="-1">${title}</h1><p>${description}</p></div>${action ? `<div class="header-actions">${action}</div>` : ''}</header>
     ${importButton}
-    ${({ dashboard, cases, calendar:agenda, people, reports })[view]()}`;
+    ${({ dashboard, cases, calendar:agenda, people, reports, minutes:minutesView.render })[view]()}`;
   if (view === 'cases') filteredCases();
 }
 async function saveAnalystCase(record, values, form) {
@@ -908,7 +969,7 @@ function startFollowup(id) {
   if (!source || !isFinalizedMatrix(source)) return;
   const linked = existingFollowup(source);
   if (linked) { caseEditor(linked.id); return; }
-  const type = sortedCatalog('types').find(item => typeMode(item) === 'followup' && item.active);
+  const type = sortedCatalog('types').find(item => item.mode === 'followup' && item.active);
   if (!type) { notify('Activa un tipo de seguimiento en Catálogos.'); return; }
   if (!matrixResponse(source.responseOffice)) {
     caseEditor(id, null, 'Para crear el seguimiento, corrige el oficio de respuesta de esta matriz con el formato ST/DIPT/DRIGCT No. 123.');
@@ -1002,7 +1063,7 @@ function caseEditor(id, source = null, message = '') {
     sourceMatrixId: source.id, office: source.office, number: source.number, matrix: source.matrix,
     topic: source.topic, person: source.person, department: source.department, notes: source.notes,
     origin: matrixResponse(source.responseOffice), assigned: today(),
-    type: sortedCatalog('types').find(item => typeMode(item) === 'followup' && item.active)?.id
+    type: sortedCatalog('types').find(item => item.mode === 'followup' && item.active)?.id
   } : { assigned: today() };
   const record = existing ?? draft;
   const underReview = !record.closed && Boolean(record.closureReview);
@@ -1060,42 +1121,37 @@ function caseEditor(id, source = null, message = '') {
       if (analyst) { void saveAnalystCase(record, values, form); return; }
       const { person, assigned, due, state, department } = values;
       const type = record.sourceMatrixId ? currentType : values.type;
-      const mode = typeMode(entryOf('types', type));
+      const mode = entryOf('types', type)?.mode;
       const researcher = mode === 'research' ? values.researcher : '';
       const rawOrigin = values.origin?.trim() ?? '';
       const origin = mode === 'followup' ? matrixResponse(rawOrigin) ||
-        (existing?.origin === rawOrigin && caseMode(existing) === 'followup' ? rawOrigin : '') : '';
+        (existing?.origin === rawOrigin && typeOf(existing)?.mode === 'followup' ? rawOrigin : '') : '';
       const [office, number, topic] = ['office','number','topic'].map(key => values[key].trim());
       const error = form.querySelector('.error');
-      let matrix = values.matrix?.trim() ?? '';
+      let matrix = values.matrix.trim();
       let followupNumber = values.followupNumber?.trim() ?? '';
-      if (mode === 'minuta') {
-        matrix = existing && caseMode(existing) !== 'followup' ? existing.matrix ?? '' : '';
-      } else {
-        const prefix = mode === 'followup' ? 'SEG' : 'MRT';
-        const year = assigned.slice(0,4);
-        const value = prefix === 'SEG' ? followupNumber : matrix;
-        const previous = prefix === 'SEG' ? existing?.followupNumber
-          : existing && isMatrix(existing) ? existing.matrix : '';
-        let identifier = value;
-        if (value !== previous || !value) {
-          const entered = correlate(value);
-          if (value && (!entered || entered.prefix !== prefix)) {
-            error.textContent = 'Usa el formato ' + prefix + '-01-' + year + ' o deja el campo vacío para asignarlo automáticamente.'; return;
-          }
-          const amount = entered?.sequence ?? ((sequenceMarks(data)[prefix + '-' + year] ?? 0) + 1);
-          if (amount > 999999999) { error.textContent = 'La serie de correlativos alcanzó su límite.'; return; }
-          identifier = formatSequence(prefix, amount, entered?.year ?? year);
-          const parsed = correlate(identifier);
-          if (data.cases.some(item => {
-            if (item.id === id) return false;
-            const other = caseMode(item) === 'minuta' ? correlate(item.matrix) : caseSequence(item);
-            return other?.key === parsed.key && other.sequence === parsed.sequence;
-          })) { error.textContent = 'Ya existe un caso con ese correlativo.'; return; }
+      const prefix = mode === 'followup' ? 'SEG' : 'MRT';
+      const year = assigned.slice(0,4);
+      const value = prefix === 'SEG' ? followupNumber : matrix;
+      const previous = prefix === 'SEG' ? existing?.followupNumber : caseMode(existing ?? {}) === 'followup' ? '' : existing?.matrix;
+      let identifier = value;
+      if (value !== previous || !value) {
+        const entered = correlate(value);
+        if (value && (!entered || entered.prefix !== prefix)) {
+          error.textContent = 'Usa el formato ' + prefix + '-01-' + year + ' o deja el campo vacío para asignarlo automáticamente.'; return;
         }
-        if (mode === 'followup') followupNumber = identifier;
-        else { matrix = identifier; followupNumber = ''; }
+        const amount = entered?.sequence ?? ((sequenceMarks(data)[prefix + '-' + year] ?? 0) + 1);
+        if (amount > 999999999) { error.textContent = 'La serie de correlativos alcanzó su límite.'; return; }
+        identifier = formatSequence(prefix, amount, entered?.year ?? year);
+        const parsed = correlate(identifier);
+        if (data.cases.some(item => {
+          if (item.id === id) return false;
+          const other = correlate(caseIdentifier(item));
+          return other?.key === parsed.key && other.sequence === parsed.sequence;
+        })) { error.textContent = 'Ya existe un caso con ese correlativo.'; return; }
       }
+      if (mode === 'followup') followupNumber = identifier;
+      else { matrix = identifier; followupNumber = ''; }
       const closed = state === 'closed';
       const closedAt = closed ? values.closedAt : '';
       const responseOffice = closed ? values.responseOffice.trim() : '';
@@ -1111,13 +1167,12 @@ function caseEditor(id, source = null, message = '') {
       if (mode === 'research' && !entryOf('researchers', researcher)) { error.textContent = 'Selecciona el responsable de investigación.'; return; }
       if (mode === 'followup' && !origin) { error.textContent = 'Indica el oficio de respuesta de la matriz con el formato ST/DIPT/DRIGCT No. 123.'; return; }
       if (due && due < assigned) { error.textContent = 'El plazo debe ser igual o posterior a la asignación.'; return; }
-      if (matrix && ['matrix','research'].includes(mode) && data.cases.some(item =>
-        item.id !== id && caseMode(item) !== 'followup' && normalize(item.matrix ?? '') === normalize(matrix))) {
+      if (matrix && data.cases.some(item => item.id !== id && normalize(item.matrix ?? '') === normalize(matrix) &&
+          mode !== 'followup' && caseMode(item) !== 'followup')) {
         error.textContent = 'Ya existe un registro con ese número de matriz.'; return;
       }
-      if (mode !== 'minuta' && !record.historical && !record.sourceMatrixId && number && data.cases.some(item =>
-        item.id !== id && caseMode(item) !== 'minuta' && normalize(item.number ?? '') === normalize(number) &&
-        (mode === 'followup' ? normalize(item.office) === normalize(office) : caseMode(item) !== 'followup' || normalize(item.office) === normalize(office)))) {
+      if (!record.historical && !record.sourceMatrixId && number && data.cases.some(item => item.id !== id && normalize(item.number ?? '') === normalize(number) &&
+        (mode === 'followup' ? normalize(item.office) === normalize(office) : typeOf(item)?.mode !== 'followup' || normalize(item.office) === normalize(office)))) {
         error.textContent = 'Ya existe un registro con el mismo número de caso para esta asignación.'; return;
       }
       if (source && existingFollowup(source)) {
@@ -1129,10 +1184,8 @@ function caseEditor(id, source = null, message = '') {
     }, existing && !analyst && !adminReview ? `${followupButton}<button type="button" class="action danger" data-delete-case="${escape(id)}">Eliminar</button>` : '');
   const typeSelect = dialog.querySelector('[name="type"]');
   const updateFields = () => {
-    const mode = typeMode(entryOf('types', typeSelect.value));
+    const mode = entryOf('types', typeSelect.value)?.mode;
     const matrixInput = dialog.querySelector('[name="matrix"]');
-    matrixInput.parentElement.hidden = mode === 'minuta';
-    matrixInput.disabled = mode === 'minuta';
     matrixInput.placeholder = mode === 'followup' ? 'Matriz de origen' : 'Automático al guardar';
     matrixInput.readOnly = mode === 'followup' && Boolean(record.sourceMatrixId);
     matrixInput.parentElement.firstChild.textContent = mode === 'followup' ? 'Número de matriz de origen' : 'Número de matriz';
@@ -1261,7 +1314,7 @@ function prepareImport(text) {
   const required = ['assigned','number','matrix','topic','closedAt','responseOffice','analyst','state'];
   const absent = required.filter(name => positions[name] < 0);
   if (absent.length) throw new Error('Faltan columnas: ' + absent.map(name => columns[name][0]).join(', ') + '.');
-  const existing = new Map(data.cases.filter(record => record.matrix && caseMode(record) !== 'followup').map(record => [normalize(record.matrix), record]));
+  const existing = new Map(data.cases.filter(record => record.matrix && typeOf(record)?.mode !== 'followup').map(record => [normalize(record.matrix), record]));
   const seen = new Set();
   const accepted = [], issues = [], repairs = new Map();
   const textFields = ['topic', 'notes', 'office', 'responseOffice'];
@@ -1360,7 +1413,7 @@ function catalogEditor(group, id) {
   const entry = entryOf(group, id);
   const modeField = group === 'types' ? `<label>Comportamiento<select name="mode" ${entry ? 'disabled' : ''}>
     ${Object.entries(typeDetails).map(([mode, label]) =>
-      `<option value="${mode}" ${typeMode(entry) === mode ? 'selected' : ''}>${label}</option>`).join('')}</select></label>` : '';
+      `<option value="${mode}" ${entry?.mode === mode ? 'selected' : ''}>${label}</option>`).join('')}</select></label>` : '';
   openForm(entry ? 'Editar opción' : 'Añadir opción', `
     <label>Nombre<input name="name" required maxlength="150" value="${escape(entry?.name)}"></label>
     ${modeField}
@@ -1372,7 +1425,7 @@ function catalogEditor(group, id) {
         return;
       }
       const item = { id: id || crypto.randomUUID(), name, active: values.active === 'yes' };
-      if (group === 'types') item.mode = typeMode({name, mode:typeMode(entry) ?? values.mode});
+      if (group === 'types') item.mode = entry?.mode ?? values.mode;
       save({ ...data, [group]: entry ? data[group].map(option => option.id === id ? item : option) : [...data[group], item] }, 'Opción guardada.');
     });
 }
@@ -1411,7 +1464,7 @@ document.addEventListener('click', event => {
       ? data.types.find(type => type.name === dataset.drillLabel) ??
         initial.types.find(type => type.name === dataset.drillLabel)
       : null;
-    caseTab = typeMode(type) ?? '';
+    caseTab = type?.mode ?? '';
     filter = '';
     query = '';
     view = 'cases';
@@ -1439,7 +1492,23 @@ document.addEventListener('click', event => {
     render();
     main.querySelector('#search')?.focus();
   }
-  if ('view' in dataset && (canManage() || ['dashboard','cases','calendar'].includes(dataset.view))) { view = dataset.view; render(); window.scrollTo(0, 0); }
+  if ('view' in dataset && Object.hasOwn(views, dataset.view)
+      && (canManage() || ['dashboard','cases','calendar','minutes'].includes(dataset.view))) {
+    view = dataset.view;
+    render();
+    if (view === 'minutes') void minutesView.refresh();
+    if (view === 'reports') void refreshReportMinutes(true);
+    window.scrollTo(0, 0);
+  }
+  if (canManage() && view === 'minutes' && 'minuteReport' in dataset) {
+    reportSettings = { ...defaultReport(), mode:'deliveries', type:'minuta' };
+    view = 'reports';
+    render();
+    void refreshReportMinutes(true);
+    window.scrollTo(0,0);
+    main.querySelector('h1')?.focus({preventScroll:true});
+  }
+  if ('retryMinutes' in dataset) void refreshReportMinutes(true);
   if ('resolveClosure' in dataset) resolveClosure(dataset.resolveClosure);
   if ('startFollowup' in dataset) startFollowup(dataset.startFollowup);
   if ('editCase' in dataset) caseEditor(dataset.editCase);
@@ -1524,7 +1593,7 @@ document.addEventListener('visibilitychange', () => {
 async function start() {
   showGate('Gestión de Riesgos', 'Preparando el inicio de sesión…');
   try {
-    const { projectUrl, publishableKey } = await import('./supabase-config.js?v=20');
+    const { projectUrl, publishableKey } = await import('./supabase-config.js?v=19');
     if (!projectUrl || !publishableKey) {
       showGate('Configurar Supabase', 'Completa supabase-config.js y ejecuta supabase.sql para habilitar el inicio de sesión.');
       return;
