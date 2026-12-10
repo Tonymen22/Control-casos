@@ -1,4 +1,4 @@
-import { createMinutesView } from './minutas.js?v=24';
+import { createMinutesView } from './minutas.js?v=26';
 'use strict';
 const main = document.querySelector('#main');
 const dialog = document.querySelector('#dialog');
@@ -134,6 +134,7 @@ function today() {
 }
 const minutesView = createMinutesView({
   main, dialog, getClient: () => client, isAdmin: canManage, isVisible: () => ready && view === 'minutes',
+  getRoster: () => ['people', 'researchers'].flatMap(group => sortedCatalog(group).map(person => ({...person, group}))),
   redraw: render, openForm, notify, escape, formatDate, monthFormat, today,
 });
 function daysLeft(due) {

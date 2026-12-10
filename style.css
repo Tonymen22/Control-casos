@@ -253,6 +253,16 @@ button.dashboard-chart-action .chart-caption>span{color:inherit;text-decoration:
 .minutes-table :is(td,th):nth-child(-n+3) { white-space: nowrap; }
 .minutes-table td:nth-child(4) { min-width: 175px; overflow-wrap: anywhere; }
 .minutes-actions { margin-top: 16px; }
+.minutes-link-list { display: grid; gap: 12px; }
+.minutes-link-list:empty { display: none; }
+.minutes-link-group { min-width: 0; margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.minutes-link-group legend { padding-inline: 5px; font-weight: 700; overflow-wrap: anywhere; }
+.minutes-link-group details { margin-top: 8px; }
+.minutes-link-group summary { cursor: pointer; font-size: .88rem; }
+.minutes-link-suggestion { margin-top: 4px; font-size: .82rem; }
+.minutes-link-entry { display: flex; align-items: flex-start; gap: 8px; margin-top: 8px; font-weight: 400; overflow-wrap: anywhere; }
+.minutes-link-entry input { flex: 0 0 16px; width: 16px; height: 16px; min-height: 0; margin-top: 2px; }
+.minutes-link-entry span span { display: block; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media(max-width:800px) {
   aside.analyst-nav nav { grid-template-columns: repeat(4,minmax(0,1fr)); }

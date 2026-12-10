@@ -2,8 +2,19 @@ const initialPeriod = '2026-12';
 const validPeriod = /^\d{4}-(0[1-9]|1[0-2])$/;
 const identifier = (number, date) => `DRIGCT-RT-${number}-${date.slice(0, 4)}`;
 const personKey = person => JSON.stringify([person.group, person.id]);
+const normalizedName = value => value.normalize('NFD').replace(/\p{Diacritic}/gu, '')
+  .toLocaleLowerCase('es-GT').trim().replace(/\s+/g, ' ');
 
-export function createMinutesView({ main, dialog, getClient, isAdmin, isVisible, redraw, openForm,
+function suggestPerson(name, roster) {
+  const alias = normalizedName(name);
+  if (!alias) return '';
+  const exact = roster.filter(person => normalizedName(person.name) === alias);
+  if (exact.length === 1) return exact[0].name;
+  const matches = roster.filter(person => normalizedName(person.name).startsWith(alias + ' '));
+  return exact.length === 0 && matches.length === 1 ? matches[0].name : '';
+}
+
+export function createMinutesView({ main, dialog, getClient, getRoster, isAdmin, isVisible, redraw, openForm,
   notify, escape, formatDate, monthFormat, today }) {
   let period = initialPeriod;
   let snapshot;
@@ -26,6 +37,8 @@ export function createMinutesView({ main, dialog, getClient, isAdmin, isVisible,
     const state = snapshot?.closedAt ? 'Cerrado' : snapshot?.open ? 'Correlativos provisionales' : 'Sin abrir';
     const control = snapshot?.open && snapshot.people.length && !saving
       ? '<button type="button" class="action primary" data-minute-action="add">Nueva minuta</button>' : '';
+    const linkControl = isAdmin() && snapshot
+      ? `<button type="button" class="action" data-minute-action="link" ${saving ? 'disabled' : ''}>Vincular analistas</button>` : '';
     const adminActions = isAdmin() && snapshot ? [
       snapshot.open && period === initialPeriod ? ['first', 'Ajustar correlativo inicial'] : null,
       snapshot.open && period === initialPeriod ? ['import', 'Importar Excel de minutas'] : null,
@@ -39,7 +52,7 @@ export function createMinutesView({ main, dialog, getClient, isAdmin, isVisible,
     return `<section class="card">
       <div class="toolbar minutes-toolbar">
         <label>Mes<input type="month" id="minutes-period" min="1900-01" value="${period}" required ${saving ? 'disabled' : ''}></label>
-        <div class="buttons"><button type="button" class="action" data-minute-action="refresh" ${saving ? 'disabled' : ''}>Actualizar vista</button>${control}</div>
+        <div class="buttons"><button type="button" class="action" data-minute-action="refresh" ${saving ? 'disabled' : ''}>Actualizar vista</button>${linkControl}${control}</div>
       </div>
       ${status}
       ${snapshot ? `<div class="minutes-heading">
@@ -102,7 +115,9 @@ export function createMinutesView({ main, dialog, getClient, isAdmin, isVisible,
     if (formButton) formButton.disabled = true;
     if (!form) redraw();
     try {
-      const { error } = action === 'import'
+      const { data, error } = action === 'link'
+        ? await getClient().rpc('risk_minutas_link_analysts', {p_links: args.links})
+        : action === 'import'
         ? await getClient().rpc('risk_minutas_import', {p_rows: args.rows, p_revision: snapshot.revision})
         : await getClient().rpc('risk_minutas_write', {
         p_action: action, p_period: period + '-01', p_revision: snapshot.revision, ...args
@@ -117,11 +132,15 @@ export function createMinutesView({ main, dialog, getClient, isAdmin, isVisible,
       }
       notify(action === 'close' ? (refreshed ? 'Mes cerrado. Los correlativos ya son definitivos.'
         : 'Mes cerrado. Actualiza la vista para descargar el Excel final.')
-        : action === 'open' ? 'Mes abierto para el ingreso de minutas.' : 'Cambios guardados.');
+        : action === 'open' ? 'Mes abierto para el ingreso de minutas.'
+        : action === 'link' ? (data === 1 ? 'Se vinculó una minuta.' : `Se vincularon ${data} minutas.`)
+        : 'Cambios guardados.');
     } catch (error) {
       if (saveSession !== session || !isVisible()) return;
-      const message = ['22023','42501','40001'].includes(error?.code)
-        ? error.message : 'No se pudo completar la operación. Intenta de nuevo.';
+      const message = ['22023','42501','40001'].includes(error?.code) ? error.message
+        : action === 'link' && ['PGRST202', '42883'].includes(error?.code)
+          ? 'Ejecuta minutas-vincular-analistas.sql en Supabase para habilitar esta herramienta.'
+          : 'No se pudo completar la operación. Intenta de nuevo.';
       if (form && dialog.contains(form) && dialog.open) form.querySelector('.error').textContent = message;
       else notify(message);
       if (!form && error?.code === '40001') {
@@ -134,6 +153,88 @@ export function createMinutesView({ main, dialog, getClient, isAdmin, isVisible,
         if (formButton) formButton.disabled = false;
         if (isVisible()) redraw();
       }
+    }
+  }
+
+  async function openAnalystLinker() {
+    const roster = getRoster();
+    let pending = [];
+    const selected = () => [...form.querySelectorAll('[data-minute-alias]')].flatMap(group => {
+      const person = roster.find(item => personKey(item) === group.querySelector('select').value);
+      if (!person) return [];
+      return [...group.querySelectorAll('input:checked')].map(input => ({
+        id: input.value, person_group: person.group, person_id: person.id
+      }));
+    });
+    openForm('Vincular analistas de minutas', `
+      <p>Elige a la persona del catálogo para cada nombre importado. Abre el detalle para excluir minutas si el mismo nombre corresponde a más de una persona.</p>
+      <label>Alcance<select name="scope" disabled><option value="all">Todo el historial</option>
+        <option value="month">Mes seleccionado</option></select></label>
+      <div data-minute-alias-list class="minutes-link-list"></div>
+      <p data-minute-link-status role="status">Consultando minutas pendientes…</p>`, () => {
+      const links = selected();
+      if (links.length) void write('link', {links}, form);
+    });
+    const form = dialog.querySelector('form');
+    const scope = form.elements.scope;
+    const list = form.querySelector('[data-minute-alias-list]');
+    const status = form.querySelector('[data-minute-link-status]');
+    const submit = form.querySelector('[type="submit"]');
+    submit.textContent = 'Vincular seleccionadas';
+    submit.disabled = true;
+
+    const updateCount = () => {
+      const total = selected().length;
+      status.textContent = total ? `${total} ${total === 1 ? 'minuta se vinculará' : 'minutas se vincularán'}.` : 'Elige un analista para comenzar.';
+      submit.disabled = saving || !total;
+    };
+    const showNames = () => {
+      const grouped = new Map();
+      for (const entry of pending) {
+        if (scope.value === 'month' && !entry.date.startsWith(period + '-')) continue;
+        const entries = grouped.get(entry.person) ?? [];
+        entries.push(entry);
+        grouped.set(entry.person, entries);
+      }
+      list.innerHTML = [...grouped].sort(([a], [b]) => a.localeCompare(b, 'es-GT')).map(([name, entries]) => {
+        const suggestion = suggestPerson(name, roster);
+        return `<fieldset class="minutes-link-group" data-minute-alias>
+          <legend>${escape(name)} · ${entries.length} ${entries.length === 1 ? 'minuta' : 'minutas'}</legend>
+          <label>Analista para ${escape(name)}<select>
+            <option value="">Dejar pendiente</option>
+            ${roster.map(person => `<option value="${escape(personKey(person))}">${escape(person.name)}
+              · ${person.group === 'people' ? 'Riesgos' : 'Investigación'}${person.active === false ? ' (inactivo)' : ''}</option>`).join('')}
+          </select></label>
+          ${suggestion ? `<p class="minutes-link-suggestion">Sugerencia: ${escape(suggestion)}</p>` : ''}
+          <details><summary>Revisar minutas</summary>
+            ${entries.map(entry => `<label class="minutes-link-entry"><input type="checkbox" value="${escape(entry.id)}" checked>
+              <span><strong>${escape(identifier(entry.number, entry.date))}</strong> · ${escape(formatDate(entry.date))}
+                <span>${escape(entry.topic)}</span></span></label>`).join('')}
+          </details></fieldset>`;
+      }).join('');
+      updateCount();
+      if (!grouped.size) status.textContent = 'No hay minutas pendientes de vincular en este alcance.';
+    };
+
+    if (!roster.length) {
+      status.textContent = 'Agrega un analista en Catálogos para vincular las minutas.';
+      return;
+    }
+    try {
+      const {data, error} = await getClient().rpc('risk_minutas_unlinked');
+      if (!dialog.open || !dialog.contains(form)) return;
+      if (error) throw error;
+      pending = data;
+      scope.disabled = false;
+      scope.addEventListener('change', showNames);
+      list.addEventListener('change', updateCount);
+      showNames();
+    } catch (error) {
+      if (!dialog.open || !dialog.contains(form)) return;
+      status.textContent = '';
+      form.querySelector('.error').textContent = ['PGRST202', '42883'].includes(error?.code)
+        ? 'Ejecuta minutas-vincular-analistas.sql en Supabase para habilitar esta herramienta.'
+        : 'No se pudieron consultar las minutas pendientes. Cierra la herramienta y vuelve a abrirla.';
     }
   }
 
@@ -236,6 +337,7 @@ export function createMinutesView({ main, dialog, getClient, isAdmin, isVisible,
       if (entry) minuteEditor(entry);
     }
     if (!isAdmin()) return;
+    if (action === 'link') void openAnalystLinker();
     if (action === 'import' && snapshot.open && period === initialPeriod) openBaselineImport();
     if (action === 'first' && snapshot.open) {
       openForm('Correlativo inicial de diciembre', `<label>Primer número<input type="number" name="first"
