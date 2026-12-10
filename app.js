@@ -813,7 +813,7 @@ const reportScope = settings => data.cases.filter(record =>
   (!settings.type || caseMode(record) === settings.type));
 const reportScopeLabel = settings => [settings.person ? nameOf(settings.person) : 'Todo el equipo',
   settings.department ? entryOf('departments',settings.department)?.name : '',
-  settings.type ? caseCategories[settings.type] : ''].filter(Boolean).join(' · ');
+  settings.type === 'minuta' ? 'Minutas' : caseCategories[settings.type]].filter(Boolean).join(' · ');
 
 function reportData(settings, currentDate = today()) {
   const mode = settings.mode ?? 'monthly';
@@ -856,16 +856,16 @@ function reportBreakdown(rows, kind, title, column, mode) {
     grouped.set(label,counts);
   }
   const entries = [...grouped].sort(([a,av],[b,bv]) => bv.total-av.total || compareNames(a,b));
-  const maximum = entries[0]?.[1].total || 1;
+  if (!entries.length) return '';
+  const maximum = entries[0][1].total;
   const columns = mode === 'open' ? [['Abiertos','pending'],['Vencidos','overdue'],['Sin plazo','undated']]
     : mode === 'historical' ? [['Total','total'],['Finalizados','closed'],['Abiertos','pending']]
     : [['Asignados','assigned'],['Finalizados','closed'],['Pendientes','pending']];
-  return `<section class="report-block"><h3>${title}</h3>${entries.length ?
-    `<table><thead><tr><th>${column}</th>${columns.map(([label]) => `<th>${label}</th>`).join('')}</tr></thead><tbody>
+  return `<section class="report-block"><h3>${title}</h3>
+    <table class="report-numeric"><thead><tr><th scope="col">${column}</th>${columns.map(([label]) => `<th scope="col">${label}</th>`).join('')}</tr></thead><tbody>
     ${entries.map(([label,counts]) => `<tr><th scope="row">${escape(label)}
     ${kind === 'types' ? `<span class="report-bar" aria-hidden="true"><span style="width:${counts.total / maximum * 100}%"></span></span>` : ''}</th>
-    ${columns.map(([,key]) => `<td>${counts[key]}</td>`).join('')}</tr>`).join('')}</tbody></table>` :
-    '<p>Sin casos para los filtros seleccionados.</p>'}</section>`;
+    ${columns.map(([,key]) => `<td>${counts[key]}</td>`).join('')}</tr>`).join('')}</tbody></table></section>`;
 }
 function reportHeader(title, settings, period, summary) {
   return `<header class="report-heading">
@@ -874,8 +874,8 @@ function reportHeader(title, settings, period, summary) {
       <p class="report-scope">${escape(reportScopeLabel(settings))}</p>
       <p class="report-period">${period} · Emitido el ${escape(formatDate(today()))}</p>
     </div></header>
-    <div class="report-stats">${summary.map(([label,value],index) =>
-      `<div class="report-indicator report-indicator-${index}"><span>${label}</span><strong>${value}</strong></div>`).join('')}</div>`;
+    ${summary.length ? `<dl class="report-stats">${summary.map(([label,value]) =>
+      `<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>` : ''}`;
 }
 const validDeliveryRange = ({start,end}) =>
   isCalendarDate(start) && start >= '1900-01-01' && isCalendarDate(end) && start <= end && end <= today();
@@ -918,6 +918,71 @@ async function refreshReportMinutes(force = false) {
   }
 }
 
+function deliveryDetail(section, showNotes) {
+  const minutes = section.key === 'minuta';
+  return `<section class="report-block report-details">
+    <h3>${section.title}</h3>
+    <div class="report-table-scroll"><table class="delivery-table ${minutes ? 'delivery-minutes' : 'delivery-cases'}">
+      <colgroup><col class="delivery-date"><col class="delivery-topic"><col class="delivery-person">
+        ${minutes ? '' : '<col class="delivery-office">'}</colgroup>
+      <thead><tr><th scope="col">${minutes ? 'Reunión' : 'Cierre'}</th><th scope="col">Referencia y tema</th>
+        <th scope="col">Analista</th>${minutes ? '' : '<th scope="col">Oficio de respuesta</th>'}</tr></thead>
+      <tbody>${section.rows.map(row => `<tr>
+        <td><time datetime="${escape(row.date)}">${escape(formatDate(row.date))}</time></td>
+        <th scope="row">
+          ${row.reference ? `<span class="delivery-reference">${escape(row.reference)}</span>` : ''}
+          <span class="delivery-title">${escape(row.topic)}</span>
+          ${row.mode === 'research' ? '<span class="delivery-kind">Investigación con matriz</span>' : ''}
+          ${showNotes && row.notes ? `<p class="report-notes">${escape(row.notes)}</p>` : ''}
+        </th><td>${escape(row.person)}</td>
+        ${minutes ? '' : `<td>${escape(row.office || '—').replaceAll('/', '/<wbr>')}</td>`}</tr>`).join('')}</tbody>
+    </table></div>
+  </section>`;
+}
+
+function deliveryAnalystMetrics(sections) {
+  const analysts = new Map();
+  for (const {key, rows} of sections) {
+    for (const row of rows) {
+      const analyst = analysts.get(row.personKey) ?? {name:row.person, counts:{}, total:0};
+      analyst.counts[key] = (analyst.counts[key] ?? 0) + 1;
+      analyst.total++;
+      analysts.set(row.personKey, analyst);
+    }
+  }
+  const ranked = [...analysts.values()].sort((a,b) => b.total - a.total || compareNames(a.name,b.name));
+  return `<section class="report-block">
+    <h3>Métricas por analista</h3>
+    <div class="report-table-scroll"><table class="delivery-metrics report-numeric">
+      <thead><tr><th scope="col">Analista</th>${sections.map(section => `<th scope="col">${section.label}</th>`).join('')}
+        <th scope="col">Total</th></tr></thead>
+      <tbody>${ranked.map(({name, counts, total}) => `<tr><th scope="row">${escape(name)}</th>
+        ${sections.map(({key}) => `<td>${counts[key] ?? 0}</td>`).join('')}<td><strong>${total}</strong></td></tr>`).join('')}</tbody>
+      <tfoot><tr class="report-total"><th scope="row">Total</th>
+        ${sections.map(({rows}) => `<td>${rows.length}</td>`).join('')}
+        <td>${ranked.reduce((sum, analyst) => sum + analyst.total, 0)}</td></tr></tfoot>
+    </table></div>
+  </section>`;
+}
+
+function minuteDeliveryAnalyst(entry) {
+  const recordedName = entry.person?.trim() || '';
+  let {personGroup, personId} = entry;
+  if (personGroup && personId) {
+    const current = data[personGroup]?.find(person => person.id === personId);
+    return {person:current?.name || recordedName || 'Sin analista', personKey:`${personGroup}:${personId}`};
+  }
+  const normalized = normalize(recordedName);
+  const matches = ['people','researchers'].flatMap(group =>
+    data[group].filter(person => normalize(person.name.trim()) === normalized)
+      .map(person => ({group, person})));
+  if (matches.length === 1) {
+    const [{group, person}] = matches;
+    return {person:person.name, personKey:`${group}:${person.id}`};
+  }
+  return {person:recordedName || 'Sin analista', personKey:normalized ? `name:${normalized}` : 'unassigned'};
+}
+
 function deliveriesPreview(settings) {
   const {start,end} = settings;
   if (!validDeliveryRange(settings)) {
@@ -933,40 +998,36 @@ function deliveriesPreview(settings) {
   const scope = reportScope(settings).filter(record => ['matrix','research','followup'].includes(caseMode(record)));
   const deliveries = scope.filter(record => record.closed && isCalendarDate(record.closedAt) &&
     record.closedAt >= start && record.closedAt <= end).map(record => ({
-      date:record.closedAt, type:caseGroupLabel('types',record), person:nameOf(record.person),
-      reference:[caseIdentifier(record) || record.number,record.topic].filter(Boolean).join(' · '),
+      date:record.closedAt, person:nameOf(record.person), personKey:record.person ? `people:${record.person}` : 'unassigned',
+      reference:caseIdentifier(record) || record.number, topic:record.topic,
       mode:caseMode(record), office:record.responseOffice, notes:record.notes
     }));
   if (includeMinutes) {
     const person = settings.person ? normalize(nameOf(settings.person).trim()) : '';
     for (const entry of loaded.rows) {
       if (person && (entry.personId && entry.personGroup
-        ? entry.personGroup !== 'people' || entry.personId !== settings.person : normalize(entry.person.trim()) !== person)) continue;
-      deliveries.push({date:entry.date,type:'Minuta',person:entry.person,mode:'minuta',
-        reference:`DRIGCT-RT-${entry.number}-${entry.date.slice(0,4)} · ${entry.topic}`});
+        ? entry.personGroup !== 'people' || entry.personId !== settings.person : normalize(entry.person?.trim() || '') !== person)) continue;
+      deliveries.push({date:entry.date, ...minuteDeliveryAnalyst(entry), mode:'minuta',
+        reference:`DRIGCT-RT-${entry.number}-${entry.date.slice(0,4)}`, topic:entry.topic});
     }
   }
+  deliveries.sort((a,b) => b.date.localeCompare(a.date) ||
+    compareNames(a.reference ?? '', b.reference ?? '') || compareNames(a.topic ?? '', b.topic ?? ''));
+  const sections = [
+    {key:'matrix', title:'Matrices de riesgos', label:'Matrices', modes:['matrix','research']},
+    {key:'followup', title:'Seguimientos', label:'Seguimientos', modes:['followup']},
+    {key:'minuta', title:'Minutas', label:'Minutas', modes:['minuta']}
+  ].map(section => ({...section, rows:deliveries.filter(row => section.modes.includes(row.mode))}))
+    .filter(section => section.rows.length);
   const undated = scope.filter(record => record.closed && !isCalendarDate(record.closedAt)).length;
-  const summary = [
-    ['Minutas registradas', deliveries.filter(row => row.mode === 'minuta').length],
-    ['Matrices de riesgos entregadas', deliveries.filter(row => ['matrix','research'].includes(row.mode)).length],
-    ['Seguimientos entregados', deliveries.filter(row => row.mode === 'followup').length],
-    ['Total de entregas', deliveries.length]
-  ];
+  const summary = sections.map(({label, rows}) => [label, rows.length]);
+  if (sections.length > 1) summary.push(['Total de entregas', deliveries.length]);
   return `<article class="report-paper">
     ${reportHeader('Informe de entregas', settings, escape(formatDate(start)) + ' al ' + escape(formatDate(end)), summary)}
-    <p class="report-note">Las minutas se cuentan por su fecha de reunión. Las matrices y seguimientos finalizados se cuentan por su fecha de cierre. Ambos días del rango están incluidos. Las investigaciones con matriz se cuentan como matrices de riesgos.
-      ${settings.department ? 'El filtro de dependencia se aplica a matrices y seguimientos. Las minutas no tienen dependencia registrada y quedan fuera de este filtro.' : ''}
-      ${undated ? `Se excluyeron ${undated} cierres sin una fecha válida dentro del alcance seleccionado.` : ''}</p>
-    ${deliveries.length === 0 ? '<p class="empty">Sin entregas para el rango y los filtros seleccionados.</p>' : ''}
-    ${settings.details && deliveries.length ? `<section class="report-block report-details"><h3>Detalle de entregas</h3>
-      <table><thead><tr><th>Fecha</th><th>Tipo</th><th>Referencia y tema</th><th>Analista</th><th>Oficio de respuesta</th></tr></thead>
-      <tbody>${deliveries.sort((a,b) => b.date.localeCompare(a.date) || compareNames(a.reference,b.reference)).map(row => `<tr>
-        <td>${escape(formatDate(row.date))}</td><td>${escape(row.type)}</td>
-        <th scope="row">${escape(row.reference)}
-          ${settings.notes && row.notes ? `<p class="report-notes">${escape(row.notes)}</p>` : ''}</th>
-        <td>${escape(row.person)}</td><td>${escape(row.office || '—')}</td></tr>`).join('')}</tbody></table>
-    </section>` : ''}
+    ${undated ? `<p class="report-note">${undated === 1 ? 'Se excluyó un cierre' : `Se excluyeron ${undated} cierres`} sin fecha válida.</p>` : ''}
+    ${deliveries.length ? `
+      ${settings.details ? sections.map(section => deliveryDetail(section, settings.notes)).join('') : ''}
+      ${deliveryAnalystMetrics(sections)}` : '<p class="empty">Sin entregas para el rango y los filtros seleccionados.</p>'}
   </article>`;
 }
 function reportPreview(settings) {
@@ -1006,18 +1067,18 @@ function reportPreview(settings) {
   const date = value => value ? e(formatDate(value)) : '—';
   const field = (label,value) => `<span><b>${label}</b> ${value}</span>`;
   return `<article class="report-paper">
-    ${reportHeader(title, settings, monthly ? date(start) + ' al ' + date(cutoff) : 'Al ' + date(cutoff), summary)}
-    ${monthly ? `<section class="report-block report-reconcile"><h3>Cómo se componen los cierres y pendientes</h3>
+    ${reportHeader(title, settings, monthly ? date(start) + ' al ' + date(cutoff) : 'Al ' + date(cutoff), records.length ? summary : [])}
+    ${monthly && records.length ? `<section class="report-block report-reconcile"><h3>Composición de cierres y pendientes</h3>
       <table><thead><tr><th>Fecha de asignación</th><th>Cierres del mes</th><th>Pendientes al corte</th></tr></thead>
       <tbody><tr><th scope="row">En el mes</th><td>${closedFromPeriod}</td><td>${pendingFromPeriod}</td></tr>
       <tr><th scope="row">Antes del mes</th><td>${closedFromEarlier}</td><td>${pendingFromEarlier}</td></tr>
       ${closedUnknown ? `<tr><th scope="row">Sin fecha de asignación válida para el corte</th><td>${closedUnknown}</td><td>—</td></tr>` : ''}
       <tr class="report-total"><th scope="row">Total</th><td>${count('closed')}</td><td>${count('pending')}</td></tr></tbody></table>
-    </section>
-    <p class="report-note">Asignaciones y cierres se cuentan por sus respectivas fechas. Los pendientes al corte se estiman con las fechas y asignaciones actuales. Los cambios de responsable, reaperturas y eliminaciones pueden modificar un corte anterior. El cumplimiento considera solo cierres con plazo registrado.${undetermined ? ' Hay ' + undetermined + ' casos cerrados sin fecha que quedaron fuera del cálculo de pendientes al corte.' : ''}</p>` :
+    </section>` : ''}
+    ${monthly ? `<p class="report-note">Asignaciones y cierres se cuentan por sus respectivas fechas. Los pendientes al corte se estiman con las fechas y asignaciones actuales. Los cambios de responsable, reaperturas y eliminaciones pueden modificar un corte anterior. El cumplimiento considera solo cierres con plazo registrado.${undetermined ? ' Hay ' + undetermined + ' casos cerrados sin fecha que quedaron fuera del cálculo de pendientes al corte.' : ''}</p>` :
       `<p class="report-note">${mode === 'open' ? 'Incluye los casos abiertos al generar el informe, con o sin plazo.'
         : 'Incluye todos los casos disponibles en el registro actual, incluso los que carecen de fecha.'} El alcance por analista usa el responsable principal registrado.</p>`}
-    ${settings.person ? '' : reportBreakdown(records,'people','Carga por analista','Analista',mode)}
+    ${records.length ? '' : '<p class="empty">Sin casos para los filtros seleccionados.</p>'}
     ${reportBreakdown(records,'types','Distribución por tipo','Tipo de caso',mode)}
     ${reportBreakdown(records,'departments','Distribución por dependencia','Dependencia',mode)}
     ${followups.length ? `<section class="report-block"><h3>Seguimientos de matrices cerradas${monthly ? ' en el mes' : ''}</h3>
@@ -1028,8 +1089,8 @@ function reportPreview(settings) {
         return `<tr><th scope="row">${e(record.matrix || record.number || record.topic)}</th><td>${e(record.responseOffice || '—')}</td>
           <td>${date(planned)}</td><td>${link ? e([link.followupNumber,status(link)[0]].filter(Boolean).join(' · ')) : 'Por iniciar'}</td></tr>`;
       }).join('')}</tbody></table></section>` : ''}
-    ${settings.details ? `<section class="report-block report-details"><h3>Detalle de casos</h3>
-      ${records.length ? records.slice().sort((a,b) => byCorrelative(a.record,b.record)).map(({record,assigned,closed,pending,overdue}) =>
+    ${settings.details && records.length ? `<section class="report-block report-details"><h3>Detalle de casos</h3>
+      ${records.slice().sort((a,b) => byCorrelative(a.record,b.record)).map(({record,assigned,closed,pending,overdue}) =>
       `<div class="report-case">
         <h4>${e(caseIdentifier(record) || record.number || 'Sin correlativo')} · ${e(record.topic)}</h4>
         <p class="report-case-scope">${monthly ? [assigned && 'Asignado en el mes',closed && 'Finalizado en el mes',pending && (overdue ? 'Vencido al corte' : 'Pendiente al corte')].filter(Boolean).join(' · ') : status(record)[0]}</p>
@@ -1041,8 +1102,8 @@ function reportPreview(settings) {
           ${field('Asignado',date(record.assigned))}${field('Plazo',date(record.due))}${field(monthly ? 'Cierre al corte' : 'Fecha de cierre',date(monthly && record.closedAt > cutoff ? '' : record.closedAt))}
           ${caseMode(record) === 'followup' && record.matrix ? field('Matriz de origen',e(record.matrix)) : ''}
           ${record.origin ? field('Oficio de la matriz enviada',e(record.origin)) : ''}
-        </div>${settings.notes && record.notes ? `<p class="report-notes"><b>Observaciones</b> ${e(record.notes)}</p>` : ''}</div>`).join('') :
-        '<p>Sin casos para los filtros seleccionados.</p>'}</section>` : ''}
+        </div>${settings.notes && record.notes ? `<p class="report-notes"><b>Observaciones</b> ${e(record.notes)}</p>` : ''}</div>`).join('')}</section>` : ''}
+    ${reportBreakdown(records,'people','Métricas por analista','Analista',mode)}
   </article>`;
 }
 function reports() {
@@ -1066,7 +1127,7 @@ function reports() {
         `<option value="${key}" ${key === settings.type ? 'selected' : ''}>${label}</option>`).join('')}
         <option value="minuta" ${deliveries ? '' : 'hidden disabled'} ${settings.type === 'minuta' ? 'selected' : ''}>Minutas</option></select></label>
     </div><div class="report-actions">
-      <label><input name="details" type="checkbox" ${settings.details ? 'checked' : ''}> Incluir detalle de casos</label>
+      <label><input name="details" type="checkbox" ${settings.details ? 'checked' : ''}> <span data-report-detail-label>Incluir detalle de ${deliveries ? 'entregas' : 'casos'}</span></label>
       <label><input name="notes" type="checkbox" ${settings.notes ? 'checked' : ''} ${settings.details ? '' : 'disabled'}> Incluir observaciones</label>
       <button type="submit" class="action primary" ${preview.startsWith('<article') ? '' : 'disabled'}>Generar PDF</button>
     </div></form></section><section id="report-preview" aria-label="Vista previa del informe">${preview}</section>`;
@@ -1078,6 +1139,8 @@ function updateReport(form) {
     form.elements[name].parentElement.hidden = !visible;
   }
   const minutesOption = form.elements.type.querySelector('[value="minuta"]');
+  form.querySelector('[data-report-detail-label]').textContent = mode === 'deliveries'
+    ? 'Incluir detalle de entregas' : 'Incluir detalle de casos';
   if (mode !== 'deliveries' && form.elements.type.value === 'minuta') form.elements.type.value = '';
   minutesOption.hidden = minutesOption.disabled = mode !== 'deliveries';
   const values = new FormData(form);
