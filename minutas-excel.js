@@ -9,19 +9,40 @@ const textCell = (ref, value, style = 0) =>
   `<c r="${ref}" t="inlineStr" s="${style}"><is><t xml:space="preserve">${xml(value)}</t></is></c>`;
 const numberCell = (ref, value, style) => `<c r="${ref}" s="${style}"><v>${value}</v></c>`;
 
-export function buildMinutesWorkbook(period, entries) {
-  const headings = ['CORRELATIVO', 'Fecha', 'MINUTA', 'TEMA', 'PERSONA'];
-  const header = `<row r="1" ht="23" customHeight="1">${headings.map((name, index) => textCell('ABCDE'[index] + 1, name, 1)).join('')}</row>`;
-  const rows = entries.map((entry, index) => {
+function columnLetter(index) {
+  if (index < 26) return String.fromCharCode(65 + index);
+  return columnLetter(Math.floor(index / 26) - 1) + columnLetter(index % 26);
+}
+
+function sheetCell(ref, value, date) {
+  if (value == null || value === '') return '';
+  if (date) {
+    const timestamp = Date.parse(value + 'T00:00:00Z');
+    if (!Number.isFinite(timestamp) || new Date(timestamp).toISOString().slice(0, 10) !== value) return '';
+    const serial = timestamp / 86400000 + (value < '1900-03-01' ? 25568 : 25569);
+    return numberCell(ref, serial, 2);
+  }
+  return typeof value === 'number' ? numberCell(ref, value, 3) : textCell(ref, value, 3);
+}
+
+function worksheetXml({columns, rows}) {
+  const header = columns.map(([label], index) => textCell(columnLetter(index) + '1', label, 1)).join('');
+  const widths = columns.map(([, width], index) =>
+    `<col min="${index + 1}" max="${index + 1}" width="${width}" customWidth="1"/>`).join('');
+  const body = rows.map((values, index) => {
     const row = index + 2;
-    const excelDate = Math.round(Date.parse(entry.date + 'T00:00:00Z') / 86400000) + 25569;
-    const topicLines = Math.max(2, Math.min(9, Math.ceil(entry.topic.length / 72)));
-    return `<row r="${row}" ht="${topicLines * 15}" customHeight="1">${numberCell('A' + row, entry.number, 3)}${numberCell('B' + row, excelDate, 2)}${textCell('C' + row, entry.identifier, 3)}${textCell('D' + row, entry.topic, 3)}${textCell('E' + row, entry.person, 3)}</row>`;
+    const cells = columns.map(([, , date], column) => sheetCell(columnLetter(column) + row, values[column], date));
+    const lines = Math.max(1, ...columns.map(([, width, date], column) =>
+      date ? 1 : String(values[column] ?? '').split(/\r\n|\r|\n/).reduce((total, line) =>
+        total + Math.max(1, Math.ceil(line.length / (width * .9))), 0)));
+    return `<row r="${row}" ht="${Math.min(408, 4 + lines * 15)}" customHeight="1">${cells.join('')}</row>`;
   }).join('');
-  const worksheet = `<worksheet xmlns="${sheetNs}"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>
-    <cols><col min="1" max="2" width="15" customWidth="1"/><col min="3" max="3" width="27" customWidth="1"/>
-    <col min="4" max="4" width="85" customWidth="1"/><col min="5" max="5" width="31" customWidth="1"/></cols>
-    <sheetData>${header}${rows}</sheetData><autoFilter ref="A1:E${Math.max(1, entries.length + 1)}"/></worksheet>`;
+  return `<worksheet xmlns="${sheetNs}"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>
+    <cols>${widths}</cols><sheetData><row r="1" ht="23" customHeight="1">${header}</row>${body}</sheetData>
+    <autoFilter ref="A1:${columnLetter(columns.length - 1)}${rows.length + 1}"/></worksheet>`;
+}
+
+export function buildWorkbook(sheets) {
   const styles = `<styleSheet xmlns="${sheetNs}"><numFmts count="1"><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/></numFmts>
     <fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><color rgb="FFFFFFFF"/><sz val="11"/><name val="Calibri"/></font></fonts>
     <fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF193465"/><bgColor indexed="64"/></patternFill></fill></fills>
@@ -31,15 +52,40 @@ export function buildMinutesWorkbook(period, entries) {
     <xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment vertical="top"/></xf>
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf></cellXfs>
     <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+  const worksheetEntries = sheets.map((sheet, index) => ({
+    sheet, id:index + 1, path:`worksheets/sheet${index + 1}.xml`
+  }));
   const parts = {
-    '[Content_Types].xml': '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>',
+    '[Content_Types].xml': `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${worksheetEntries.map(({path}) => `<Override PartName="/xl/${path}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}</Types>`,
     '_rels/.rels': `<Relationships xmlns="${packageRelationships}"><Relationship Id="rId1" Type="${officeRelationships}/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
-    'xl/workbook.xml': `<workbook xmlns="${sheetNs}" xmlns:r="${officeRelationships}"><sheets><sheet name="Minutas ${xml(period)}" sheetId="1" r:id="rId1"/></sheets></workbook>`,
-    'xl/_rels/workbook.xml.rels': `<Relationships xmlns="${packageRelationships}"><Relationship Id="rId1" Type="${officeRelationships}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${officeRelationships}/styles" Target="styles.xml"/></Relationships>`,
-    'xl/worksheets/sheet1.xml': worksheet,
+    'xl/workbook.xml': `<workbook xmlns="${sheetNs}" xmlns:r="${officeRelationships}"><sheets>${worksheetEntries.map(({sheet,id}) =>
+      `<sheet name="${xml(sheet.name)}" sheetId="${id}" r:id="rId${id}"/>`).join('')}</sheets></workbook>`,
+    'xl/_rels/workbook.xml.rels': `<Relationships xmlns="${packageRelationships}">${worksheetEntries.map(({id,path}) =>
+      `<Relationship Id="rId${id}" Type="${officeRelationships}/worksheet" Target="${path}"/>`).join('')}
+      <Relationship Id="rId${sheets.length + 1}" Type="${officeRelationships}/styles" Target="styles.xml"/></Relationships>`,
     'xl/styles.xml': styles,
   };
+  for (const {sheet, path} of worksheetEntries) parts[`xl/${path}`] = worksheetXml(sheet);
   return zipSync(Object.fromEntries(Object.entries(parts).map(([name, content]) => [name, strToU8(content)])));
+}
+
+export function buildMinutesWorkbook(period, entries) {
+  return buildWorkbook([{
+    name:`Minutas ${period}`,
+    columns:[['CORRELATIVO',15], ['Fecha',15,true], ['MINUTA',27], ['TEMA',85], ['PERSONA',31]],
+    rows:entries.map(entry => [entry.number, entry.date, entry.identifier, entry.topic, entry.person])
+  }]);
+}
+
+export function downloadWorkbook(filename, contents) {
+  const url = URL.createObjectURL(new Blob([contents], {
+    type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 15000);
 }
 
 export async function readMinutesBaseline(file, period) {

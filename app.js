@@ -1,4 +1,4 @@
-import { createMinutesView } from './minutas.js?v=26';
+import { createMinutesView } from './minutas.js?v=27';
 'use strict';
 const main = document.querySelector('#main');
 const dialog = document.querySelector('#dialog');
@@ -75,7 +75,7 @@ let caseSort = 'correlativo';
 function defaultReport() {
   const end = today();
   const month = end.slice(0,7);
-  return {mode:'monthly',month,start:month + '-01',end,person:'',department:'',type:'',details:true,notes:false};
+  return {mode:'monthly',month,start:month + '-01',end,person:'',department:'',type:'',deliveryTypes:[],details:true,notes:false};
 }
 let reportSettings = defaultReport();
 let reportMinutes = null;
@@ -808,13 +808,17 @@ function people() {
         <button class="action" data-catalog="${group}" data-entry="${escape(entry.id)}" aria-label="Editar ${escape(entry.name)}">Editar</button></article>`).join('')}</section>`).join('')}</div>`;
 }
 const reportModes = {monthly:'Mensual', historical:'Histórico completo', open:'Casos abiertos', deliveries:'Entregas por rango de fechas'};
+const deliveryTypes = {...caseCategories, minuta:'Minutas'};
+const includesDeliveryType = (settings, type) => !settings.deliveryTypes.length || settings.deliveryTypes.includes(type);
 const reportScope = settings => data.cases.filter(record =>
   (!settings.person || record.person === settings.person) &&
   (!settings.department || record.department === settings.department) &&
-  (!settings.type || caseMode(record) === settings.type));
+  (settings.mode === 'deliveries' ? includesDeliveryType(settings, caseMode(record))
+    : !settings.type || caseMode(record) === settings.type));
 const reportScopeLabel = settings => [settings.person ? nameOf(settings.person) : 'Todo el equipo',
   settings.department ? entryOf('departments',settings.department)?.name : '',
-  settings.type === 'minuta' ? 'Minutas' : caseCategories[settings.type]].filter(Boolean).join(' · ');
+  settings.mode === 'deliveries' ? settings.deliveryTypes.map(type => deliveryTypes[type]).join(', ')
+    : caseCategories[settings.type]].filter(Boolean).join(' · ');
 
 function reportData(settings, currentDate = today()) {
   const mode = settings.mode ?? 'monthly';
@@ -880,7 +884,7 @@ function reportHeader(title, settings, period, summary) {
 }
 const validDeliveryRange = ({start,end}) =>
   isCalendarDate(start) && start >= '1900-01-01' && isCalendarDate(end) && start <= end && end <= today();
-const needsMinutes = settings => (!settings.type || settings.type === 'minuta') && !settings.department;
+const needsMinutes = settings => includesDeliveryType(settings, 'minuta') && !settings.department;
 const minutesRangeKey = ({start,end}) => start + '/' + end;
 
 async function refreshReportMinutes(force = false) {
@@ -941,7 +945,7 @@ function deliveryDetail(section, showNotes) {
   </section>`;
 }
 
-function deliveryAnalystMetrics(sections) {
+function deliveryAnalystRows(sections) {
   const analysts = new Map();
   for (const {key, rows} of sections) {
     for (const row of rows) {
@@ -951,7 +955,11 @@ function deliveryAnalystMetrics(sections) {
       analysts.set(row.personKey, analyst);
     }
   }
-  const ranked = [...analysts.values()].sort((a,b) => b.total - a.total || compareNames(a.name,b.name));
+  return [...analysts.values()].sort((a,b) => b.total - a.total || compareNames(a.name,b.name));
+}
+
+function deliveryAnalystMetrics(sections) {
+  const ranked = deliveryAnalystRows(sections);
   return `<section class="report-block">
     <h3>Métricas por analista</h3>
     <div class="report-table-scroll"><table class="delivery-metrics report-numeric">
@@ -968,8 +976,8 @@ function deliveryAnalystMetrics(sections) {
 
 function minuteDeliveryAnalyst(entry) {
   const recordedName = entry.person?.trim() || '';
-  let {personGroup, personId} = entry;
-  if (personGroup && personId) {
+  const {personGroup, personId} = entry;
+  if (personGroup && personId && personId !== 'historico') {
     const current = data[personGroup]?.find(person => person.id === personId);
     return {person:current?.name || recordedName || 'Sin analista', personKey:`${personGroup}:${personId}`};
   }
@@ -984,32 +992,25 @@ function minuteDeliveryAnalyst(entry) {
   return {person:recordedName || 'Sin analista', personKey:normalized ? `name:${normalized}` : 'unassigned'};
 }
 
-function deliveriesPreview(settings) {
+function deliveryReportData(settings) {
   const {start,end} = settings;
-  if (!validDeliveryRange(settings)) {
-    return '<p class="empty" role="status">Selecciona un rango válido entre 1900 y hoy. La fecha inicial debe ser igual o anterior a la final.</p>';
-  }
+  if (!validDeliveryRange(settings)) return {status:'invalid'};
   const includeMinutes = needsMinutes(settings);
   const loaded = reportMinutes?.key === minutesRangeKey(settings) ? reportMinutes : null;
-  if (includeMinutes && !loaded?.rows) {
-    return loaded?.error
-      ? '<p class="empty" role="alert">No se pudieron consultar las minutas. <button type="button" class="action" data-retry-minutes>Reintentar</button></p>'
-      : '<p class="empty" role="status">Consultando las minutas del rango seleccionado…</p>';
-  }
+  if (includeMinutes && !loaded?.rows) return {status:loaded?.error ? 'error' : 'loading'};
   const scope = reportScope(settings).filter(record => ['matrix','research','followup'].includes(caseMode(record)));
   const deliveries = scope.filter(record => record.closed && isCalendarDate(record.closedAt) &&
     record.closedAt >= start && record.closedAt <= end).map(record => ({
       date:record.closedAt, person:nameOf(record.person), personKey:record.person ? `people:${record.person}` : 'unassigned',
       reference:caseIdentifier(record) || record.number, topic:record.topic,
-      mode:caseMode(record), office:record.responseOffice, notes:record.notes
+      mode:caseMode(record), office:record.responseOffice, notes:record.notes, record
     }));
   if (includeMinutes) {
-    const person = settings.person ? normalize(nameOf(settings.person).trim()) : '';
     for (const entry of loaded.rows) {
-      if (person && (entry.personId && entry.personGroup
-        ? entry.personGroup !== 'people' || entry.personId !== settings.person : normalize(entry.person?.trim() || '') !== person)) continue;
-      deliveries.push({date:entry.date, ...minuteDeliveryAnalyst(entry), mode:'minuta',
-        reference:`DRIGCT-RT-${entry.number}-${entry.date.slice(0,4)}`, topic:entry.topic});
+      const analyst = minuteDeliveryAnalyst(entry);
+      if (settings.person && analyst.personKey !== `people:${settings.person}`) continue;
+      deliveries.push({date:entry.date, ...analyst, mode:'minuta',
+        reference:`DRIGCT-RT-${entry.number}-${entry.date.slice(0,4)}`, topic:entry.topic, number:entry.number});
     }
   }
   deliveries.sort((a,b) => b.date.localeCompare(a.date) ||
@@ -1021,19 +1022,85 @@ function deliveriesPreview(settings) {
   ].map(section => ({...section, rows:deliveries.filter(row => section.modes.includes(row.mode))}))
     .filter(section => section.rows.length);
   const undated = scope.filter(record => record.closed && !isCalendarDate(record.closedAt)).length;
+  return {sections, undated, total:deliveries.length};
+}
+
+function deliveriesPreview(settings, report) {
+  const {start,end} = settings;
+  const {status, sections, undated, total} = report;
+  if (status === 'invalid') {
+    return '<p class="empty" role="status">Selecciona un rango válido entre 1900 y hoy. La fecha inicial debe ser igual o anterior a la final.</p>';
+  }
+  if (status === 'error') {
+    return '<p class="empty" role="alert">No se pudieron consultar las minutas. <button type="button" class="action" data-retry-minutes>Reintentar</button></p>';
+  }
+  if (status === 'loading') return '<p class="empty" role="status">Consultando las minutas del rango seleccionado…</p>';
   const summary = sections.map(({label, rows}) => [label, rows.length]);
-  if (sections.length > 1) summary.push(['Total de entregas', deliveries.length]);
+  if (sections.length > 1) summary.push(['Total de entregas', total]);
   return `<article class="report-paper">
     ${reportHeader('Informe de entregas', settings, escape(formatDate(start)) + ' al ' + escape(formatDate(end)), summary)}
     ${undated ? `<p class="report-note">${undated === 1 ? 'Se excluyó un cierre' : `Se excluyeron ${undated} cierres`} sin fecha válida.</p>` : ''}
-    ${deliveries.length ? `
+    ${total ? `
       ${settings.details ? sections.map(section => deliveryDetail(section, settings.notes)).join('') : ''}
       ${deliveryAnalystMetrics(sections)}` : '<p class="empty">Sin entregas para el rango y los filtros seleccionados.</p>'}
   </article>`;
 }
-function reportPreview(settings) {
+
+function deliveryWorkbookSheets(sections) {
+  const caseColumns = [
+    ['Referencia',21], ['No. de caso',17], ['Tipo de entrega',32], ['Tema',65],
+    ['Analista',29], ['Dependencia solicitante',44], ['Responsable de investigación',32],
+    ['Fecha de asignación',22,true], ['Fecha límite',16,true], ['Fecha de cierre',18,true],
+    ['Oficio de solicitud',30], ['Oficio de respuesta',30]
+  ];
+  const sheets = sections.map(({key, title, rows}) => {
+    if (key === 'minuta') return {
+      name:title,
+      columns:[['Correlativo',14], ['Minuta',25], ['Fecha de reunión',20,true], ['Tema',65], ['Analista',29]],
+      rows:rows.map(row => [row.number, row.reference, row.date, row.topic, row.person])
+    };
+    const followup = key === 'followup';
+    const originColumns = followup ? [['Matriz de origen',21], ['Oficio de la matriz de origen',34]] : [];
+    return {
+      name:title,
+      columns:[...caseColumns, ...originColumns, ['Observaciones',60]],
+      rows:rows.map(({record, reference, topic, person, office, notes, date}) => [
+        reference, record.number, caseGroupLabel('types', record), topic, person,
+        entryOf('departments', record.department)?.name, entryOf('researchers', record.researcher)?.name,
+        record.assigned, record.due, date, record.office, office,
+        ...(followup ? [record.matrix, record.origin] : []), notes
+      ])
+    };
+  });
+  const analysts = deliveryAnalystRows(sections);
+  sheets.push({
+    name:'Métricas por analista',
+    columns:[['Analista',31], ...sections.map(({label}) => [label,17]), ['Total',14]],
+    rows:[
+      ...analysts.map(({name, counts, total}) => [name, ...sections.map(({key}) => counts[key] ?? 0), total]),
+      ['Total', ...sections.map(({rows}) => rows.length), sections.reduce((sum, {rows}) => sum + rows.length, 0)]
+    ]
+  });
+  return sheets;
+}
+
+async function exportDeliveryReport(settings) {
+  const report = deliveryReportData(settings);
+  if (!report.total) return;
+  const sheets = deliveryWorkbookSheets(report.sections);
+  const session = generation;
+  try {
+    const {buildWorkbook, downloadWorkbook} = await import('./minutas-excel.js?v=27');
+    if (session !== generation) return;
+    downloadWorkbook(`Entregas_${settings.start}_a_${settings.end}.xlsx`, buildWorkbook(sheets));
+  } catch {
+    if (session === generation) notify('No se pudo generar el Excel. Intenta de nuevo.');
+  }
+}
+
+function reportPreview(settings, deliveryReport) {
   const mode = settings.mode ?? 'monthly';
-  if (mode === 'deliveries') return deliveriesPreview(settings);
+  if (mode === 'deliveries') return deliveriesPreview(settings, deliveryReport);
   const monthly = mode === 'monthly';
   if (monthly && (!/^\d{4}-(0[1-9]|1[0-2])$/.test(settings.month) || settings.month > today().slice(0,7))) {
     return '<p class="empty">Selecciona un mes válido, hasta el mes actual.</p>';
@@ -1110,7 +1177,8 @@ function reportPreview(settings) {
 function reports() {
   const settings = reportSettings;
   const deliveries = settings.mode === 'deliveries';
-  const preview = reportPreview(settings);
+  const deliveryReport = deliveries ? deliveryReportData(settings) : null;
+  const preview = reportPreview(settings, deliveryReport);
   const dateField = (name, label) => `<label ${deliveries ? '' : 'hidden'}>${label}
     <input name="${name}" type="date" value="${escape(settings[name])}" min="1900-01-01" max="${today()}" required ${deliveries ? '' : 'disabled'}></label>`;
   const options = (group,key) => sortedCatalog(group).map(entry =>
@@ -1124,31 +1192,43 @@ function reports() {
       ${dateField('end','Fecha final')}
       <label>Alcance<select name="person"><option value="">Consolidado del equipo</option>${options('people','person')}</select></label>
       <label>Dependencia<select name="department"><option value="">Todas</option>${options('departments','department')}</select></label>
-      <label>Tipo de caso<select name="type"><option value="">Todos</option>${Object.entries(caseCategories).map(([key,label]) =>
+      <label ${deliveries ? 'hidden' : ''}>Tipo de caso<select name="type" ${deliveries ? 'disabled' : ''}><option value="">Todos</option>${Object.entries(caseCategories).map(([key,label]) =>
         `<option value="${key}" ${key === settings.type ? 'selected' : ''}>${label}</option>`).join('')}
-        <option value="minuta" ${deliveries ? '' : 'hidden disabled'} ${settings.type === 'minuta' ? 'selected' : ''}>Minutas</option></select></label>
-    </div><div class="report-actions">
-      <label><input name="details" type="checkbox" ${settings.details ? 'checked' : ''}> <span data-report-detail-label>Incluir detalle de ${deliveries ? 'entregas' : 'casos'}</span></label>
-      <label><input name="notes" type="checkbox" ${settings.notes ? 'checked' : ''} ${settings.details ? '' : 'disabled'}> Incluir observaciones</label>
-      <button type="submit" class="action primary" ${preview.startsWith('<article') ? '' : 'disabled'}>Generar PDF</button>
+      </select></label>
+    </div>
+    <fieldset class="report-type-filter" data-report-types ${deliveries ? '' : 'hidden disabled'}>
+      <legend>Tipo de entrega</legend>
+      <p>Sin selección se incluyen todos los tipos.</p>
+      <div>${Object.entries(deliveryTypes).map(([key,label]) =>
+        `<label><input type="checkbox" name="deliveryType" value="${key}" ${settings.deliveryTypes.includes(key) ? 'checked' : ''}> ${label}</label>`).join('')}</div>
+    </fieldset>
+    <div class="report-actions">
+      <label><input name="details" type="checkbox" ${settings.details ? 'checked' : ''}> <span data-report-detail-label>Incluir detalle de ${deliveries ? 'entregas' : 'casos'} en PDF</span></label>
+      <label><input name="notes" type="checkbox" ${settings.notes ? 'checked' : ''} ${settings.details ? '' : 'disabled'}> Incluir observaciones en PDF</label>
+      <div class="buttons">
+        <button type="submit" value="pdf" class="action primary" ${preview.startsWith('<article') ? '' : 'disabled'}>Generar PDF</button>
+        <button type="submit" value="excel" class="action" ${deliveries ? '' : 'hidden'} ${deliveryReport?.total ? '' : 'disabled'}>Descargar Excel</button>
+      </div>
     </div></form></section><section id="report-preview" aria-label="Vista previa del informe">${preview}</section>`;
 }
 function updateReport(form) {
   const mode = Object.hasOwn(reportModes,form.elements.mode.value) ? form.elements.mode.value : 'monthly';
-  for (const [name, visible] of [['month',mode === 'monthly'],['start',mode === 'deliveries'],['end',mode === 'deliveries']]) {
+  const deliveries = mode === 'deliveries';
+  for (const [name, visible] of [['month',mode === 'monthly'],['start',deliveries],['end',deliveries],['type',!deliveries]]) {
     form.elements[name].disabled = !visible;
     form.elements[name].parentElement.hidden = !visible;
   }
-  const minutesOption = form.elements.type.querySelector('[value="minuta"]');
+  const typeFilter = form.querySelector('[data-report-types]');
+  typeFilter.hidden = typeFilter.disabled = !deliveries;
+  form.querySelector('[value="excel"]').hidden = !deliveries;
   form.querySelector('[data-report-detail-label]').textContent = mode === 'deliveries'
-    ? 'Incluir detalle de entregas' : 'Incluir detalle de casos';
-  if (mode !== 'deliveries' && form.elements.type.value === 'minuta') form.elements.type.value = '';
-  minutesOption.hidden = minutesOption.disabled = mode !== 'deliveries';
+    ? 'Incluir detalle de entregas en PDF' : 'Incluir detalle de casos en PDF';
   const values = new FormData(form);
   reportSettings = {
     ...reportSettings, mode, month: String(form.elements.month.value),
     start: form.elements.start.value, end: form.elements.end.value, person:String(values.get('person') ?? ''),
-    department:String(values.get('department') ?? ''), type:String(values.get('type') ?? ''),
+    department:String(values.get('department') ?? ''), type:form.elements.type.value,
+    deliveryTypes:deliveries ? values.getAll('deliveryType').filter(type => Object.hasOwn(deliveryTypes, type)) : reportSettings.deliveryTypes,
     details:values.has('details'), notes:form.elements.notes.checked
   };
   form.elements.notes.disabled = !reportSettings.details;
@@ -1158,8 +1238,10 @@ function updateReport(form) {
 function updateReportPreview(form) {
   if (!form) return;
   const preview = main.querySelector('#report-preview');
-  preview.innerHTML = reportPreview(reportSettings);
-  form.querySelector('[type="submit"]').disabled = !preview.querySelector('.report-paper');
+  const deliveryReport = reportSettings.mode === 'deliveries' ? deliveryReportData(reportSettings) : null;
+  preview.innerHTML = reportPreview(reportSettings, deliveryReport);
+  form.querySelector('[value="pdf"]').disabled = !preview.querySelector('.report-paper');
+  form.querySelector('[value="excel"]').disabled = !deliveryReport?.total;
 }
 
 function render() {
@@ -1800,7 +1882,7 @@ document.addEventListener('click', event => {
     window.scrollTo(0, 0);
   }
   if (canManage() && view === 'minutes' && 'minuteReport' in dataset) {
-    reportSettings = { ...defaultReport(), mode:'deliveries', type:'minuta' };
+    reportSettings = { ...defaultReport(), mode:'deliveries', deliveryTypes:['minuta'] };
     view = 'reports';
     render();
     void refreshReportMinutes(true);
@@ -1871,6 +1953,10 @@ document.addEventListener('submit', async event => {
     event.preventDefault();
     if (!ready || !canManage() || view !== 'reports') return;
     updateReport(event.target);
+    if (event.submitter?.value === 'excel') {
+      if (reportSettings.mode === 'deliveries') void exportDeliveryReport(reportSettings);
+      return;
+    }
     if (main.querySelector('.report-paper')) {
       if (typeof window.print === 'function') window.print();
       else notify('Abre el informe en el navegador y usa su opción Imprimir para guardarlo como PDF.');

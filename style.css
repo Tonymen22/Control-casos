@@ -165,8 +165,13 @@ button.dashboard-chart-action .chart-caption>span{color:inherit;text-decoration:
 .report-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:12px}
 .report-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px}
 .report-actions label{display:flex;gap:6px;align-items:center}
-.report-actions input[type=checkbox]{width:16px;height:16px;min-height:0}
-.report-actions button{margin-inline-start:auto}
+.report-actions input[type=checkbox],.report-type-filter input[type=checkbox]{width:16px;height:16px;min-height:0;margin:0}
+.report-actions .buttons{margin-inline-start:auto}
+.report-type-filter{min-width:0;margin:0;padding:8px 12px 12px;border:1px solid var(--line);border-radius:10px}
+.report-type-filter legend{padding-inline:4px;font-size:.88rem;font-weight:650}
+.report-type-filter p{margin-bottom:8px;font-size:.8rem}
+.report-type-filter div,.report-type-filter label{display:flex;align-items:center;gap:8px}
+.report-type-filter div{flex-wrap:wrap;gap:10px 18px}
 .report-paper{background:#fff;border:1px solid #d9e0e8;border-radius:6px;padding:clamp(16px,3vw,36px);color:#202d3b;line-height:1.4}
 .report-heading{display:grid;grid-template-columns:auto minmax(0,1fr);justify-content:start;align-items:start;gap:14px;border-top:3px solid #203a53;padding:15px 0 0;margin:0 0 18px;overflow-wrap:break-word}
 .report-logo{display:block;border-radius:6px;width:40px;height:40px}

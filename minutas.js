@@ -97,14 +97,8 @@ export function createMinutesView({ main, dialog, getClient, getRoster, isAdmin,
     if (!snapshot?.closedAt || !isAdmin()) return;
     const filePeriod = period;
     const entries = snapshot.minutes.map(entry => ({...entry, identifier: identifier(entry.number, entry.date)}));
-    const { buildMinutesWorkbook } = await import('./minutas-excel.js?v=24');
-    const blobUrl = URL.createObjectURL(new Blob([buildMinutesWorkbook(filePeriod, entries)],
-      {type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
-    const link = document.createElement('a');
-    link.href = blobUrl;
-    link.download = `Minutas_DRIGCT_${filePeriod}.xlsx`;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(blobUrl), 15000);
+    const {buildMinutesWorkbook, downloadWorkbook} = await import('./minutas-excel.js?v=27');
+    downloadWorkbook(`Minutas_DRIGCT_${filePeriod}.xlsx`, buildMinutesWorkbook(filePeriod, entries));
   }
 
   async function write(action, args = {}, form = null) {
@@ -296,7 +290,7 @@ export function createMinutesView({ main, dialog, getClient, getRoster, isAdmin,
       form.querySelector('.error').textContent = '';
       if (!file) return;
       try {
-        const {readMinutesBaseline} = await import('./minutas-excel.js?v=24');
+        const {readMinutesBaseline} = await import('./minutas-excel.js?v=27');
         const last = await readMinutesBaseline(file, period);
         if (check !== selection || !dialog.open || !dialog.contains(form)) return;
         candidate = last;
