@@ -52,13 +52,37 @@ let busy = false;
 let generation = 0;
 const shell = document.querySelector('aside');
 const sessionBar = document.querySelector('#session');
+const iconPaths = {
+  dashboard:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+  cases:'M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M3 10h18',
+  calendar:'M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z M7 3v4m10-4v4M3 10h18',
+  minutes:'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6M8 12h8m-8 4h6',
+  reports:'M4 3v17h17M9 15v-4m5 4V5m5 10V8',
+  people:'M3 5a2 2 0 0 1 2-2h5v18H5a2 2 0 0 1-2-2z M10 3h9a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-9M14 7h3m-3 4h3',
+  download:'M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4',
+  assigned:'M15 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M12.5 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M19 8v6m-3-3h6',
+  closed:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M8 12l3 3 5-6',
+  pending:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2',
+  overdue:'M10.3 4a2 2 0 0 1 3.4 0l8 14a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3z M12 9v4m0 3.5v.1',
+  expand:'M6 9l6 6 6-6',
+  reload:'M20 11a8 8 0 1 0-2 6M20 4v7h-7',
+  logout:'M10 3H4v18h6m-1-9h12m-5-5 5 5-5 5',
+  list:'M8 6h13M8 12h13M8 18h13M3 6h.5M3 12h.5M3 18h.5'
+};
+const icon = name => `<svg aria-hidden="true" class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${iconPaths[name]}"/></svg>`;
+for (const button of shell.querySelectorAll('nav button')) {
+  button.querySelector('b').innerHTML = icon(button.dataset.view);
+}
+sessionBar.querySelector('[data-reload]').insertAdjacentHTML('afterbegin', icon('reload'));
+sessionBar.querySelector('[data-logout]').insertAdjacentHTML('afterbegin', icon('logout'));
+
 const views = {
   dashboard: ['Dashboard', 'Consulta la carga de trabajo y los próximos vencimientos.'],
   cases: ['Casos', 'Registra, asigna y actualiza los casos de riesgos.'],
   linkage: ['Vincular seguimientos', 'Revisa la matriz de origen y los datos de cada etapa antes de confirmar el vínculo.'],
   calendar: ['Agenda', 'Consulta lo que requiere atención y las fechas del equipo.'],
   minutes: ['Minutas', 'Registra las reuniones y consulta el orden cronológico del mes.'],
-  reports: ['Reportes', 'Consulta los informes y guárdalos como PDF.'],
+  reports: ['Reportes', 'Consulta la actividad del equipo y exporta el informe.'],
   people: ['Catálogos', 'Administra los tipos de caso, responsables y dependencias solicitantes.']
 };
 let view = 'dashboard';
@@ -75,7 +99,7 @@ let caseSort = 'correlativo';
 function defaultReport() {
   const end = today();
   const month = end.slice(0,7);
-  return {mode:'monthly',month,start:month + '-01',end,person:'',department:'',type:'',deliveryTypes:[],details:true,notes:false};
+  return {mode:'monthly',month,start:month + '-01',end,person:'',department:'',type:'',deliveryTypes:[],detailFilter:'all',panel:'detail',details:true,notes:false};
 }
 let reportSettings = defaultReport();
 let reportMinutes = null;
@@ -831,7 +855,7 @@ function reportData(settings, currentDate = today()) {
   const scope = reportScope(settings);
   const records = scope.map(record => {
     const assigned = inPeriod(record.assigned);
-    const closed = record.closed && inPeriod(record.closedAt);
+    const closed = Boolean(record.closed && inPeriod(record.closedAt));
     const pending = Boolean(record.assigned && record.assigned <= cutoff &&
       (!record.closed || (monthly && record.closedAt && record.closedAt > cutoff)));
     const row = monthly ? {record, assigned, closed, pending}
@@ -873,13 +897,24 @@ function reportBreakdown(rows, kind, title, column, mode) {
     ${columns.map(([,key]) => `<td>${counts[key]}</td>`).join('')}</tr>`).join('')}</tbody></table></section>`;
 }
 function reportHeader(title, settings, period, summary) {
+  const icons = {
+    monthly:['assigned','closed','pending','overdue'],
+    historical:['cases','closed','pending','overdue'],
+    open:['cases','overdue','calendar','pending']
+  }[settings.mode];
+  const metrics = icons ? summary.slice(0,4) : summary;
+  const scope = reportScopeLabel(settings);
   return `<header class="report-heading">
-    <img class="report-logo" src="./icon-192.png" width="52" height="52" alt="">
+    <img class="report-logo" src="./icon-192.png" width="40" height="40" alt="">
     <div><div class="eyebrow">Gestión de Riesgos</div><h2>${title}</h2>
-      <p class="report-scope">${escape(reportScopeLabel(settings))}</p>
-      <p class="report-period">${period} · Emitido el ${escape(formatDate(today()))}</p>
-    </div></header>
-    ${summary.length ? `<dl class="report-stats">${summary.map(([label,value]) =>
+      <p class="report-scope${scope === 'Todo el equipo' ? ' default-scope' : ''}">${escape(scope)}</p></div>
+    <p class="report-period">${icon('calendar')}${period}<span>Emitido el ${escape(formatDate(today()))}</span></p>
+    </header>
+    ${metrics.length ? `<dl class="report-stats">${metrics.map(([label,value], i) => {
+      const key = icons?.[i] ?? 'minutes';
+      return `<div class="metric-${key}"><dt>${icon(key)}${label}</dt><dd>${value}</dd></div>`;
+    }).join('')}</dl>` : ''}
+    ${summary.length > metrics.length ? `<dl class="report-secondary">${summary.slice(metrics.length).map(([label,value]) =>
       `<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>` : ''}`;
 }
 const validDeliveryRange = ({start,end}) =>
@@ -1098,6 +1133,85 @@ async function exportDeliveryReport(settings) {
   }
 }
 
+// The monthly indicators overlap. Always filter the original rows so each case appears once.
+function detailFilters(mode) {
+  const monthly = mode === 'monthly';
+  return [
+    ['all','Todos', () => true],
+    ...(monthly ? [
+      ['assigned','Asignados', row => row.assigned],
+      ['assignedOnly','Solo asignados', row => row.assigned && row.pending]
+    ] : []),
+    ...(mode !== 'open' ? [
+      ['closed','Finalizados', row => row.closed],
+      ['pending',monthly ? 'Pendientes' : 'Abiertos', row => row.pending]
+    ] : []),
+    ['overdue','Vencidos', row => row.overdue]
+  ];
+}
+
+function reportCase(row, settings, cutoff) {
+  const {record, assigned, closed, pending, overdue} = row;
+  const monthly = settings.mode === 'monthly';
+  const date = value => value ? escape(formatDate(value)) : '—';
+  const field = (label,value) => `<div><dt>${label}</dt><dd>${escape(value || '—')}</dd></div>`;
+  const assignment = assigned ? 'Asignado en el mes' : record.assigned && record.assigned < settings.month + '-01'
+    ? 'Asignado antes del mes' : 'Sin asignación válida al corte';
+  const afterCutoff = monthly && record.closedAt > cutoff;
+  const state = closed ? 'closed' : overdue ? 'overdue' : pending ? 'pending' : 'unknown';
+  const label = closed ? 'Finalizado' : !monthly ? status(record)[0]
+    : overdue ? 'Vencido' : pending ? 'Pendiente' : 'Cierre sin fecha';
+  const badge = `<span class="report-status status-${state}">${icon(state === 'unknown' ? 'calendar' : state)}${label}</span>`;
+  return `<div class="report-case">
+    <button type="button" class="report-case-row" data-report-case aria-expanded="false">
+      <span class="report-topic"><b>${escape(stageReference(record))}</b><span>${escape(record.topic)}</span></span>
+      <span class="report-person">${escape(nameOf(record.person))}</span>
+      <span class="report-date"><span>Asignación</span>${date(record.assigned)}${monthly && assigned ? '<small>En el mes</small>' : ''}</span>
+      <span class="report-date"><span>Cierre</span>${date(afterCutoff ? '' : record.closedAt)}</span>
+      ${badge}${icon('expand')}
+    </button>
+    <div class="report-case-more">
+      ${monthly ? `<p>${assignment} · ${closed ? 'Finalizado en el mes' : pending ? 'Pendiente al corte' : 'Cierre sin fecha'}</p>` : ''}
+      <dl class="report-case-fields">
+        ${field('Tipo',caseGroupLabel('types',record))}${field('Caso',record.number)}
+        ${field('Dependencia',caseGroupLabel('departments',record))}
+        ${record.researcher ? field('Investigación',entryOf('researchers',record.researcher)?.name) : ''}
+        ${field('Oficio de ingreso',record.office)}${field('Oficio de respuesta',afterCutoff ? '' : record.responseOffice)}
+        ${field('Plazo',date(record.due))}
+        ${caseMode(record) === 'followup' && record.matrix ? field('Matriz de origen',record.matrix) : ''}
+        ${record.origin ? field('Oficio de la matriz enviada',record.origin) : ''}
+      </dl>
+      ${settings.notes && record.notes ? `<p class="report-notes"><b>Observaciones</b> ${escape(record.notes)}</p>` : ''}
+    </div></div>`;
+}
+
+function reportDetails(records, settings, cutoff) {
+  const filters = detailFilters(settings.mode);
+  const [selected, label, matches] = filters.find(([key]) => key === settings.detailFilter) ?? filters[0];
+  const rows = records.filter(matches).sort((a,b) => byCorrelative(a.record,b.record));
+  const monthly = settings.mode === 'monthly';
+  const hint = monthly ? {
+    all:'Cada caso aparece una vez, aunque se haya asignado y finalizado en el mismo mes.',
+    assigned:'Asignados en el mes, incluidos los que también finalizaron.',
+    assignedOnly:'Asignados en el mes que seguían pendientes al corte, incluidos los vencidos.',
+    closed:'Finalizados en el mes, aunque se hayan asignado antes.',
+    pending:'Pendientes al corte de cualquier mes, incluidos los vencidos.',
+    overdue:'Pendientes cuyo plazo había vencido al corte.'
+  }[selected] : '';
+  return `<section class="report-details" data-panel="detail">
+    <h3>Detalle de casos · ${label} (${rows.length})</h3>
+    <div class="detail-options" role="group" aria-label="Filtrar detalle de casos">
+      ${filters.map(([key,name,test]) =>
+        `<button type="button" data-detail-filter="${key}" aria-pressed="${key === selected}">${name} <span>${records.filter(test).length}</span></button>`).join('')}
+    </div>
+    <p class="detail-hint" role="status">${hint}${selected !== 'all' ? '<span class="screen-note"> El filtro solo afecta al detalle en pantalla y en el PDF.</span>' : ''}</p>
+    ${rows.length ? `<div class="report-case-row report-columns">
+      <span>Caso</span><span>Analista</span><span>Asignación</span><span>Cierre</span><span>${monthly ? 'Estado al corte' : 'Estado'}</span>
+    </div>${rows.map(row => reportCase(row, settings, cutoff)).join('')}`
+    : '<p class="empty">Sin casos para este filtro de detalle.</p>'}
+  </section>`;
+}
+
 function reportPreview(settings, deliveryReport) {
   const mode = settings.mode ?? 'monthly';
   if (mode === 'deliveries') return deliveriesPreview(settings, deliveryReport);
@@ -1122,7 +1236,7 @@ function reportPreview(settings, deliveryReport) {
     ['Vencidos al corte', count('overdue')], ['Pendientes sin plazo',records.filter(row => row.pending && !row.record.due).length],
     ['Cierres a tiempo', measured.length ? onTime + ' de ' + measured.length + ' (' + new Intl.NumberFormat('es-GT',{style:'percent',maximumFractionDigits:1}).format(onTime/measured.length) + ')' : '—'],
     ['Cierres fuera de plazo',measured.length ? measured.length-onTime : '—'],
-    ['Promedio de cierre (días calendario)',average]];
+    ['Promedio de cierre',durations.length ? average + (average === '1' ? ' día calendario' : ' días calendario') : '—']];
   if (mode === 'historical') summary = [
     ['Total de casos registrados',records.length],['Finalizados',count('closed')],['Abiertos',count('pending')],
     ...summary.slice(3).map(([label,value]) => [label === 'Vencidos al corte' ? 'Abiertos vencidos' : label,value])
@@ -1133,9 +1247,15 @@ function reportPreview(settings, deliveryReport) {
     ['Sin plazo',records.filter(row => !row.record.due).length]
   ];
   const date = value => value ? e(formatDate(value)) : '—';
-  const field = (label,value) => `<span><b>${label}</b> ${value}</span>`;
+  const showDetails = settings.details && records.length > 0;
   return `<article class="report-paper">
     ${reportHeader(title, settings, monthly ? date(start) + ' al ' + date(cutoff) : 'Al ' + date(cutoff), records.length ? summary : [])}
+    <div class="report-content" data-active="${showDetails ? settings.panel : 'analysis'}">
+    ${showDetails ? `<div class="report-switch" role="group" aria-label="Vista del informe">
+      <button type="button" data-report-panel="detail" aria-pressed="${settings.panel === 'detail'}">${icon('list')}Detalle de casos</button>
+      <button type="button" data-report-panel="analysis" aria-pressed="${settings.panel === 'analysis'}">${icon('reports')}Análisis</button>
+    </div>` : ''}
+    <div data-panel="analysis">
     ${monthly && records.length ? `<section class="report-block report-reconcile"><h3>Composición de cierres y pendientes</h3>
       <table><thead><tr><th>Fecha de asignación</th><th>Cierres del mes</th><th>Pendientes al corte</th></tr></thead>
       <tbody><tr><th scope="row">En el mes</th><td>${closedFromPeriod}</td><td>${pendingFromPeriod}</td></tr>
@@ -1157,23 +1277,19 @@ function reportPreview(settings, deliveryReport) {
         return `<tr><th scope="row">${e(record.matrix || record.number || record.topic)}</th><td>${e(record.responseOffice || '—')}</td>
           <td>${date(planned)}</td><td>${link ? e([link.followupNumber,status(link)[0]].filter(Boolean).join(' · ')) : 'Por iniciar'}</td></tr>`;
       }).join('')}</tbody></table></section>` : ''}
-    ${settings.details && records.length ? `<section class="report-block report-details"><h3>Detalle de casos</h3>
-      ${records.slice().sort((a,b) => byCorrelative(a.record,b.record)).map(({record,assigned,closed,pending,overdue}) =>
-      `<div class="report-case">
-        <h4>${e(caseIdentifier(record) || record.number || 'Sin correlativo')} · ${e(record.topic)}</h4>
-        <p class="report-case-scope">${monthly ? [assigned && 'Asignado en el mes',closed && 'Finalizado en el mes',pending && (overdue ? 'Vencido al corte' : 'Pendiente al corte')].filter(Boolean).join(' · ') : status(record)[0]}</p>
-        <div class="report-case-fields">
-          ${field('Tipo',e(caseGroupLabel('types',record)))}${field('Caso',e(record.number || '—'))}
-          ${field('Analista',e(nameOf(record.person)))}${field('Dependencia',e(caseGroupLabel('departments',record)))}
-          ${record.researcher ? field('Investigación',e(entryOf('researchers',record.researcher)?.name || '—')) : ''}
-          ${field('Oficio de ingreso',e(record.office || '—'))}${field('Oficio de respuesta',e((monthly && record.closedAt && record.closedAt > cutoff ? '' : record.responseOffice) || '—'))}
-          ${field('Asignado',date(record.assigned))}${field('Plazo',date(record.due))}${field(monthly ? 'Cierre al corte' : 'Fecha de cierre',date(monthly && record.closedAt > cutoff ? '' : record.closedAt))}
-          ${caseMode(record) === 'followup' && record.matrix ? field('Matriz de origen',e(record.matrix)) : ''}
-          ${record.origin ? field('Oficio de la matriz enviada',e(record.origin)) : ''}
-        </div>${settings.notes && record.notes ? `<p class="report-notes"><b>Observaciones</b> ${e(record.notes)}</p>` : ''}</div>`).join('')}</section>` : ''}
     ${reportBreakdown(records,'people','Métricas por analista','Analista',mode)}
+    </div>
+    ${showDetails ? reportDetails(records, settings, cutoff) : ''}
+    </div>
   </article>`;
 }
+function reportDetailLabel(settings) {
+  if (settings.mode === 'deliveries') return 'Incluir detalle de entregas en PDF';
+  const filter = detailFilters(settings.mode).find(([key]) => key === settings.detailFilter);
+  const suffix = settings.details && filter && filter[0] !== 'all' ? ' · ' + filter[1] : '';
+  return 'Incluir detalle de casos en PDF' + suffix;
+}
+
 function reports() {
   const settings = reportSettings;
   const deliveries = settings.mode === 'deliveries';
@@ -1183,14 +1299,21 @@ function reports() {
     <input name="${name}" type="date" value="${escape(settings[name])}" min="1900-01-01" max="${today()}" required ${deliveries ? '' : 'disabled'}></label>`;
   const options = (group,key) => sortedCatalog(group).map(entry =>
     `<option value="${escape(entry.id)}" ${settings[key] === entry.id ? 'selected' : ''}>${escape(entry.name)}</option>`).join('');
-  return `<section class="card report-controls"><form id="report-settings">
+  return `<header class="reports-title">
+    <div><h1 tabindex="-1">${views.reports[0]}</h1><p>${views.reports[1]}</p></div>
+    <div class="buttons">
+      <button form="report-settings" type="submit" value="pdf" class="action primary" ${preview.startsWith('<article') ? '' : 'disabled'}>${icon('download')}Generar PDF</button>
+      <button form="report-settings" type="submit" value="excel" class="action" ${deliveries ? '' : 'hidden'} ${deliveryReport?.total ? '' : 'disabled'}>${icon('download')}Descargar Excel</button>
+    </div>
+  </header>
+  <section class="card report-controls"><form id="report-settings">
     <div class="report-filters">
       <label>Tipo de informe<select name="mode">${Object.entries(reportModes).map(([key,label]) =>
         `<option value="${key}" ${key === settings.mode ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
       <label ${settings.mode === 'monthly' ? '' : 'hidden'}>Mes<input ${settings.mode === 'monthly' ? '' : 'disabled'} name="month" type="month" value="${escape(settings.month)}" max="${today().slice(0,7)}" required></label>
       ${dateField('start','Fecha inicial')}
       ${dateField('end','Fecha final')}
-      <label>Alcance<select name="person"><option value="">Consolidado del equipo</option>${options('people','person')}</select></label>
+      <label>Alcance<select name="person"><option value="">Todo el equipo</option>${options('people','person')}</select></label>
       <label>Dependencia<select name="department"><option value="">Todas</option>${options('departments','department')}</select></label>
       <label ${deliveries ? 'hidden' : ''}>Tipo de caso<select name="type" ${deliveries ? 'disabled' : ''}><option value="">Todos</option>${Object.entries(caseCategories).map(([key,label]) =>
         `<option value="${key}" ${key === settings.type ? 'selected' : ''}>${label}</option>`).join('')}
@@ -1203,12 +1326,9 @@ function reports() {
         `<label><input type="checkbox" name="deliveryType" value="${key}" ${settings.deliveryTypes.includes(key) ? 'checked' : ''}> ${label}</label>`).join('')}</div>
     </fieldset>
     <div class="report-actions">
-      <label><input name="details" type="checkbox" ${settings.details ? 'checked' : ''}> <span data-report-detail-label>Incluir detalle de ${deliveries ? 'entregas' : 'casos'} en PDF</span></label>
+      <label><input name="details" type="checkbox" ${settings.details ? 'checked' : ''}> <span data-report-detail-label>${reportDetailLabel(settings)}</span></label>
       <label><input name="notes" type="checkbox" ${settings.notes ? 'checked' : ''} ${settings.details ? '' : 'disabled'}> Incluir observaciones en PDF</label>
-      <div class="buttons">
-        <button type="submit" value="pdf" class="action primary" ${preview.startsWith('<article') ? '' : 'disabled'}>Generar PDF</button>
-        <button type="submit" value="excel" class="action" ${deliveries ? '' : 'hidden'} ${deliveryReport?.total ? '' : 'disabled'}>Descargar Excel</button>
-      </div>
+      <button type="button" data-reset-report>${icon('reload')}Restablecer</button>
     </div></form></section><section id="report-preview" aria-label="Vista previa del informe">${preview}</section>`;
 }
 function updateReport(form) {
@@ -1220,12 +1340,13 @@ function updateReport(form) {
   }
   const typeFilter = form.querySelector('[data-report-types]');
   typeFilter.hidden = typeFilter.disabled = !deliveries;
-  form.querySelector('[value="excel"]').hidden = !deliveries;
-  form.querySelector('[data-report-detail-label]').textContent = mode === 'deliveries'
-    ? 'Incluir detalle de entregas en PDF' : 'Incluir detalle de casos en PDF';
+  main.querySelector('.reports-title [value="excel"]').hidden = !deliveries;
   const values = new FormData(form);
   reportSettings = {
-    ...reportSettings, mode, month: String(form.elements.month.value),
+    ...reportSettings, mode,
+    detailFilter:mode === reportSettings.mode ? reportSettings.detailFilter : 'all',
+    panel:mode === reportSettings.mode && reportSettings.details ? reportSettings.panel : 'detail',
+    month: String(form.elements.month.value),
     start: form.elements.start.value, end: form.elements.end.value, person:String(values.get('person') ?? ''),
     department:String(values.get('department') ?? ''), type:form.elements.type.value,
     deliveryTypes:deliveries ? values.getAll('deliveryType').filter(type => Object.hasOwn(deliveryTypes, type)) : reportSettings.deliveryTypes,
@@ -1237,11 +1358,12 @@ function updateReport(form) {
 }
 function updateReportPreview(form) {
   if (!form) return;
+  form.querySelector('[data-report-detail-label]').textContent = reportDetailLabel(reportSettings);
   const preview = main.querySelector('#report-preview');
   const deliveryReport = reportSettings.mode === 'deliveries' ? deliveryReportData(reportSettings) : null;
   preview.innerHTML = reportPreview(reportSettings, deliveryReport);
-  form.querySelector('[value="pdf"]').disabled = !preview.querySelector('.report-paper');
-  form.querySelector('[value="excel"]').disabled = !deliveryReport?.total;
+  main.querySelector('.reports-title [value="pdf"]').disabled = !preview.querySelector('.report-paper');
+  main.querySelector('.reports-title [value="excel"]').disabled = !deliveryReport?.total;
 }
 
 function render() {
@@ -1259,17 +1381,21 @@ function render() {
     if (button.dataset.view === view) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
   });
+  if (view === 'reports') {
+    main.innerHTML = importButton + reports();
+    return;
+  }
   const [title, description] = !canManage() && view === 'cases'
     ? ['Mis casos', 'Consulta y actualiza los casos que tienes asignados.'] :
     !canManage() && view === 'dashboard' ? ['Dashboard global', 'Consulta los indicadores y la carga de trabajo de todo el equipo.'] : views[view];
-  const action = !canManage() || ['people','reports'].includes(view) ? '' :
+  const action = !canManage() || view === 'people' ? '' :
     view === 'linkage' ? '<button type="button" class="action" data-view="cases">Volver a casos</button>' :
     view === 'minutes' ? '<button type="button" class="action" data-minute-report>Reporte de minutas</button>' :
     '<button class="action primary" data-edit-case="">+ Nuevo caso</button>' + (view === 'cases'
       ? ' <button class="action" data-view="linkage">Vincular seguimientos</button> <button class="action" data-csv>Importar Excel</button>' : '');
   main.innerHTML = `<header><div><div class="eyebrow">Gestión de Riesgos</div><h1 tabindex="-1">${title}</h1><p>${description}</p></div>${action ? `<div class="header-actions">${action}</div>` : ''}</header>
     ${importButton}
-    ${({ dashboard, cases, linkage, calendar:agenda, people, reports, minutes:minutesView.render })[view]()}`;
+    ${({ dashboard, cases, linkage, calendar:agenda, people, minutes:minutesView.render })[view]()}`;
   if (view === 'cases') filteredCases();
 }
 async function saveAnalystCase(record, values, form) {
@@ -1826,6 +1952,26 @@ document.addEventListener('click', event => {
     void save(localData, 'Datos importados a Supabase.');
   }
   if (!ready) return;
+  if (view === 'reports' && canManage()) {
+    if ('resetReport' in dataset) {
+      reportSettings = defaultReport();
+      render();
+      main.querySelector('[data-reset-report]').focus();
+    }
+    if ('reportCase' in dataset) {
+      button.setAttribute('aria-expanded', String(button.getAttribute('aria-expanded') !== 'true'));
+    }
+    if ('reportPanel' in dataset) {
+      reportSettings.panel = dataset.reportPanel;
+      main.querySelector('.report-content').dataset.active = reportSettings.panel;
+      main.querySelectorAll('[data-report-panel]').forEach(item => item.setAttribute('aria-pressed', String(item === button)));
+    }
+    if ('detailFilter' in dataset && reportSettings.detailFilter !== dataset.detailFilter) {
+      reportSettings.detailFilter = dataset.detailFilter;
+      updateReportPreview(main.querySelector('#report-settings'));
+      main.querySelector('[data-detail-filter][aria-pressed="true"]').focus({preventScroll:true});
+    }
+  }
   if ('pending' in dataset && view === 'dashboard' && Object.hasOwn(pendingCategories,dataset.pending) &&
       (dataset.pending !== 'followups' || canManage())) {
     pendingFilter = dataset.pending;
