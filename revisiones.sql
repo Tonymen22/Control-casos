@@ -138,7 +138,9 @@ begin
     batch_id := gen_random_uuid();
     b.files := '[]'::jsonb;
     for f in select value from jsonb_array_elements(files) loop
-      if coalesce(f->>'name','') !~* '^.{1,155}[.]docx$' or (f->>'name') ~ '[[:cntrl:]/\\]'
+      if char_length(f->>'name') > 255 then
+        raise exception 'El nombre no puede superar 255 caracteres, incluida la extensión'; end if;
+      if coalesce(f->>'name','') !~* '^.+[.]docx$' or (f->>'name') ~ '[[:cntrl:]/\\]'
         or coalesce((f->>'size')::bigint,0) not between 1 and 5242880 then
         raise exception 'Documento inválido'; end if;
       b.files := b.files || jsonb_build_object('name',f->>'name','size',(f->>'size')::bigint,

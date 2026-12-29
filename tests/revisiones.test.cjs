@@ -201,18 +201,36 @@ set role authenticated;`);
   await click('#doc-form [type=submit]');
   await page.waitForSelector('.doc-dialog .error:not(:empty)');
   await click('[data-remove-file]');
+  await upload('x'.repeat(251));
+  assert.match(await page.innerText('#doc-rejected'), /256 caracteres.*255/);
+  assert.equal(await page.locator('[data-remove-file]').count(), 0);
   await upload('Matriz de riesgos', 'Anexo de controles');
   await page.fill('[name=message]', 'Adjunto la matriz y el anexo con los controles revisados.');
   await capture('prepare');
   await submit();
+  const longName = 'Anexo_interinstitucional_'.padEnd(250, 'Controles_operativos_2026_');
   for (let id of [1, 2, 4]) {
     await openCase(id);
-    await upload('Informe');
+    await upload(id === 1 ? longName : 'Informe');
     await submit();
   }
   assert.equal(store.size, 5);
   await as(admin);
   await capture('admin');
+  await page.fill('#inbox-search', 'interinstitucional');
+  assert.equal(await page.locator('button.inbox-row').count(), 1);
+  await openCase(1);
+  assert.equal(await page.innerText('.doc-file bdi'), longName + '.docx');
+  const originalSize = page.viewportSize();
+  await page.setViewportSize({ width: 320, height: 720 });
+  for (const selector of ['dialog', '.doc-info bdi']) {
+    assert.ok(await page.locator(selector).evaluate((el) => el.scrollWidth <= el.clientWidth));
+  }
+  await page.setViewportSize(originalSize);
+  const longDownload = page.waitForEvent('download');
+  await click('[data-doc-download="0"]');
+  assert.equal((await longDownload).suggestedFilename(), longName + '.docx');
+  await click('.doc-close');
   await page.fill('#inbox-search', 'informacion');
   assert.equal(await page.locator('button.inbox-row').count(), 1);
   await page.fill('#inbox-search', '');
@@ -271,5 +289,9 @@ set role authenticated;`);
   await capture('cases');
   await click('[data-view=dashboard]');
   await capture('dashboard');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await click('[data-more]');
+  await click('dialog [data-view=reports]');
+  await page.waitForSelector('#report-preview');
   assert.equal(seen.length, 0);
 });

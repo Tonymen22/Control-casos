@@ -1,5 +1,5 @@
-import { createReviews } from './revisiones.js?v=29';
-import { createMinutesView } from './minutas.js?v=27';
+import { createReviews } from './revisiones.js?v=30';
+import { createMinutesView } from './minutas.js?v=30';
 'use strict';
 const main = document.querySelector('#main');
 const dialog = document.querySelector('#dialog');
@@ -54,6 +54,14 @@ let generation = 0;
 const shell = document.querySelector('aside');
 const sessionBar = document.querySelector('#session');
 const iconPaths = {
+  logo:'M12 2 3 6v5c0 5 4 9 9 11 5-2 9-6 9-11V6z M7.8 11.5l2.9 3 5.8-6',
+  more:'M5 12h.5m6.5 0h.5m6.5 0h.5M5 11.5v1m7-1v1m7-1v1',
+  plus:'M5 12h14M12 5v14',
+  close:'M6 6l12 12M18 6 6 18',
+  team:'M14 20v-1a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v1M12 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M16 4a3 3 0 0 1 0 6m1 4a5 5 0 0 1 5 5v1',
+  building:'M2 21h20M5 21V3h10v18M15 9h5v12M9 7h2m-2 4h2m-2 4h2',
+  layers:'M12 3 2 8l10 5 10-5z M2 12l10 5 10-5M2 16l10 5 10-5',
+  link:'M10 14l4-4M8 10l-3 3a4 4 0 0 0 6 6l3-3m2-2 3-3a4 4 0 0 0-6-6l-3 3',
   inbox:'M3 13l3-9h12l3 9v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z M3 13h5l2 3h4l2-3h5',
   edit:'M4 16L16 4l4 4L8 20H4z M13 7l4 4M12 20h9',
   upload:'M12 16V3m-5 5 5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4',
@@ -76,7 +84,9 @@ const iconPaths = {
   list:'M8 6h13M8 12h13M8 18h13M3 6h.5M3 12h.5M3 18h.5'
 };
 const icon = name => `<svg aria-hidden="true" class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${iconPaths[name]}"/></svg>`;
-for (const button of shell.querySelectorAll('nav button')) {
+shell.querySelector('.logo').innerHTML = icon('logo');
+shell.querySelector('[data-more] b').innerHTML = icon('more');
+for (const button of shell.querySelectorAll('nav [data-view]')) {
   button.querySelector('b').innerHTML = icon(button.dataset.view);
 }
 sessionBar.querySelector('[data-reload]').insertAdjacentHTML('afterbegin', icon('reload'));
@@ -200,14 +210,17 @@ function showGate(title, message, controls = '') {
   shell.hidden = true;
   sessionBar.hidden = true;
   main.classList.add('gated');
-  main.innerHTML = `<section class="card login-card"><div class="eyebrow">Gestión de Riesgos</div>
-    <h1>${escape(title)}</h1><p>${escape(message)}</p>${controls}</section>`;
+  main.innerHTML = `<section class="login-shell">
+    <div class="login-brand"><span class="logo">${icon('logo')}</span>
+      <div>Gestión de Riesgos<small>Control de casos</small></div></div>
+    <div class="login-card">
+    <h1>${escape(title)}</h1><p>${escape(message)}</p>${controls}</div></section>`;
 }
-function showLogin(message = 'Inicia sesión para acceder a Gestión de Riesgos.') {
+function showLogin(message = 'Usa el correo y la contraseña de tu cuenta.') {
   showGate('Iniciar sesión', message, `<form id="login-form">
     <label>Correo electrónico<input type="email" name="email" autocomplete="username" required></label>
     <label>Contraseña<input type="password" name="password" autocomplete="current-password" required></label>
-    <button class="action primary">Entrar</button><p class="error" role="alert"></p></form>`);
+    <button class="action primary">Entrar ${icon('next')}</button><p class="error" role="alert"></p></form>`);
 }
 async function loadWorkspace({ quiet = false } = {}) {
   if (!account || busy || dialog.open) return;
@@ -424,7 +437,7 @@ function threadRows(threads) {
     return `<article class="case case-card case-kind-${caseMode(record)}"><button type="button" class="case-card-open" data-case-timeline="${escape(record.id)}">
       <span class="case-card-heading"><span class="case-identity"><strong class="case-code">${escape(stageReference(record))}</strong>
       <span class="case-type">${stages.length > 1 ? 'Matriz y seguimiento' : isFollowupStage(record) && canManage() ? 'Seguimiento sin matriz vinculada' : stageName(record)}</span></span>
-      <span class="pill ${tone}">${label}</span></span>
+      <span class="thread-action"><span class="pill ${tone}">${label}</span>${icon('next')}</span></span>
       <strong class="case-title">${escape(record.topic)}</strong><span class="case-badges">${escape(stageText)}
         ${!current.closed && isCalendarDate(current.due) ? ` · Plazo ${escape(formatDate(current.due))}` : ''}</span>
       </button></article>`;
@@ -452,7 +465,7 @@ function openTimeline(id) {
     canManage() && isFinalizedMatrix(record) && !existingFollowup(record)
       ? `<button type="button" class="action primary" data-start-followup="${escape(record.id)}">Crear seguimiento</button>` : '';
   dialog.innerHTML = `<div class="row"><h2 id="dialog-title">${escape(record.topic)}</h2>
-    <button type="button" class="action" data-cancel aria-label="Cerrar">×</button></div>
+    <button type="button" class="action" data-cancel aria-label="Cerrar">${icon('close')}</button></div>
     <ol class="case-timeline">${stages.map(stage => {
       const [label,tone] = status(stage);
       return `<li><div class="row"><div><h3>${stageName(stage)}</h3><p>${escape(stageReference(stage))}</p></div>
@@ -503,8 +516,9 @@ function pendingTray() {
     <div class="pending-grid">${Object.entries(pendingCategories)
       .filter(([key]) => key !== 'followups' || canManage())
       .map(([key,[label,match]]) => `<button type="button" class="pending-option pending-${key}" data-pending="${key}">
-        <span>${key === 'review' && !canManage() ? 'En revisión' : label}</span><strong>${data.cases.filter(record => match(record,date)).length}</strong>
-        <span aria-hidden="true" class="dashboard-chevron">›</span></button>`).join('')}</div></section>`;
+        <span>${icon(({review:'inbox',overdue:'overdue',upcoming:'calendar',undated:'pending',followups:'link'})[key])}
+          ${key === 'review' && !canManage() ? 'En revisión' : label}</span><strong>${data.cases.filter(record => match(record,date)).length}</strong>
+        ${icon('next')}</button>`).join('')}</div></section>`;
 }
 function dashboard() {
   const threads = canManage() ? caseThreads() : [];
@@ -561,24 +575,34 @@ function dashboard() {
     };
     const maximum = rows.length ? Math.max(1, totalOf(rows[0][1])) : 1;
     return `<section class="card dashboard-table"><h2>${title}</h2>${rows.length ? `
-      <div class="chart-legend" aria-hidden="true"><span>Abiertos</span><span>Cerrados</span></div>
+      <div class="chart-legend"><span>Abiertos</span><span>Cerrados</span></div>
       <div class="dashboard-chart">${rows.slice(0,6).map(([label, values]) => {
         const [opened, closed] = values;
         const attrs = drillAttrs(label);
         const tag = attrs ? 'button' : 'div';
         return `<${tag} class="chart-row ${attrs ? 'dashboard-action dashboard-chart-action' : ''}" ${attrs}><span class="chart-caption"><span>${escape(label)}</span><span class="chart-end"><strong>${totalOf(values)}</strong>${attrs ? '<span class="dashboard-chevron" aria-hidden="true">›</span>' : ''}</span></span>
-          <span class="chart-track"><span style="width:${100 * opened / maximum}%"></span><span style="width:${100 * closed / maximum}%"></span></span></${tag}>`;
+          <span class="chart-track" title="${opened} abiertos · ${closed} cerrados"><span style="width:${100 * opened / maximum}%"></span><span style="width:${100 * closed / maximum}%"></span></span></${tag}>`;
       }).join('')}</div>
       ${rows.length > 6 ? '<p class="chart-note">Gráfica de los seis grupos con más casos.</p>' : ''}
-      <div class="table-scroll"><table aria-label="${title}, de mayor a menor por total">
+      <details class="dashboard-detail"><summary>Ver tabla completa (${rows.length})</summary>
+      <div class="table-scroll" tabindex="0"><table aria-label="${title}, de mayor a menor por total">
       <thead><tr><th>${column}</th><th aria-sort="descending">Total</th><th>Abiertos</th><th>Cerrados</th><th>Vencidos</th></tr></thead><tbody>
       ${rows.map(([label, values]) => {
         const attrs = drillAttrs(label);
-        return `<tr><th scope="row">${attrs ? `<button type="button" class="dashboard-action dashboard-table-action" ${attrs}><span>${escape(label)}</span><span class="dashboard-chevron" aria-hidden="true">›</span></button>` : escape(label)}</th><td><strong>${totalOf(values)}</strong></td>${values.map(value => `<td>${value}</td>`).join('')}</tr>`; }).join('')}</tbody></table></div>` :
+        return `<tr><th scope="row">${attrs ? `<button type="button" class="dashboard-action dashboard-table-action" ${attrs}><span>${escape(label)}</span><span class="dashboard-chevron" aria-hidden="true">›</span></button>` : escape(label)}</th><td><strong>${totalOf(values)}</strong></td>${values.map(value => `<td>${value}</td>`).join('')}</tr>`; }).join('')}</tbody></table></div></details>` :
       '<p class="empty">Sin casos registrados.</p>'}</section>`;
 
   };
-  return `${pendingTray()}<div class="stats">${counts.map(([label, count], index) => `<div class="card stat stat-${index}"><span>${label}</span><strong>${count}</strong></div>`).join('')}</div>
+  const overview = counts.slice(0,3).map(([label,value],i) => {
+    const symbol = ['cases','pending','closed'][i];
+    return `<div class="metric-${symbol}"><dt>${icon(symbol)}${label}</dt><dd>${value}</dd></div>`;
+  }).join('');
+  // El administrador ya tiene las tres métricas de plazo en su bandeja de actividad.
+  const additional = counts.slice(canManage() ? 6 : 3);
+  return `<section class="dashboard-overview" aria-label="Resumen del equipo">
+    <dl class="report-stats">${overview}</dl>
+    <dl class="report-secondary">${additional.map(([label,value])=>`<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>
+    </section>${pendingTray()}
     <div class="dashboard-grid">
     ${breakdown('Carga por analista', 'Analista', 'people', record => caseGroupLabel('people', record))}
     ${canManage() ? breakdown('Casos por etapas registradas', 'Etapas del caso', 'threads', record => phases.get(record.id))
@@ -603,22 +627,23 @@ function filteredCases() {
   const threads = caseThreads().filter(thread => thread.stages.some(matches) &&
     (drillFilter?.kind !== 'threads' || threadPhase(thread) === drillFilter.label))
     .sort((a,b) => caseOrders[caseSort][1](a.record,b.record));
+  main.querySelector('#case-count').textContent = threads.length === 1 ? '1 caso' : threads.length + ' casos';
   main.querySelector('#case-results').innerHTML = threadRows(threads);
 }
 function cases() {
   const tabs = [['','Todos'], ...Object.entries(caseCategories)];
-  return `<section class="card"><div class="case-tabs" role="group" aria-label="Filtrar por etapa">
+  return `<section class="card case-list"><div class="case-tabs" role="group" aria-label="Filtrar por etapa">
     ${tabs.map(([mode,label]) => `<button type="button" class="case-tab case-kind-${mode || 'all'}" data-case-tab="${mode}"
       aria-pressed="${mode === caseTab}">${label}</button>`).join('')}</div>
     ${pendingFilter ? `<div class="toolbar active-filter"><strong>${pendingFilter === 'review' && !canManage() ? 'En revisión' : pendingCategories[pendingFilter][0]}</strong>
       <button type="button" class="action" data-clear-drill>Limpiar filtro</button></div>` : ''}${drillFilter ? `<div class="toolbar active-filter">
     <span><strong>${({people:'Analista', departments:'Dependencia solicitante', types:'Etapa', threads:'Etapas registradas'})[drillFilter.kind]}</strong> · ${escape(drillFilter.label)}</span>
-    <button class="action" data-clear-drill>Limpiar filtro</button></div>` : ''}<div class="toolbar"><input id="search" type="search" aria-label="Buscar casos" placeholder="Buscar por correlativo, caso, oficio o tema" value="${escape(query)}">
+    <button class="action" data-clear-drill>Limpiar filtro</button></div>` : ''}<div class="toolbar"><label class="case-query">${icon('search')}<input id="search" type="search" aria-label="Buscar casos" placeholder="Buscar por correlativo, caso, oficio o tema" value="${escape(query)}"></label>
     <select id="filter" aria-label="Filtrar por analista"><option value="">Todos los analistas</option>${sortedCatalog('people').map(person =>
     `<option value="${escape(person.id)}" ${filter === person.id ? 'selected' : ''}>${escape(person.name)}</option>`).join('')}</select><label class="case-sort-label">Ordenar por
       <select id="case-sort">${Object.entries(caseOrders).map(([key,[label]]) =>
         `<option value="${key}" ${caseSort === key ? 'selected' : ''}>${label}</option>`).join('')}</select>
-    </label></div><div id="case-results"></div></section>`;
+    </label></div><div id="case-count" role="status"></div><div id="case-results"></div></section>`;
 }
 function matrixResponse(value) {
   const match = /^ST\s*\/\s*DIPT\s*\/\s*DRIGCT\s+No\.?\s*(\d+)$/i.exec((value ?? '').trim());
@@ -849,11 +874,11 @@ function calendar() {
 }
 function people() {
   return `<div class="catalog-grid">${Object.entries(catalogLabels).map(([group, label]) =>
-    `<section class="card"><div class="row section-title"><h2>${label}</h2>
-      <button class="action" data-catalog="${group}" data-entry="">Añadir</button></div>
+    `<section class="card"><div class="row section-title"><h2>${icon(({people:'team',researchers:'search',types:'layers',departments:'building'})[group])}${label}</h2>
+      <button class="action" data-catalog="${group}" data-entry="">${icon('plus')}Añadir</button></div>
       ${sortedCatalog(group).map(entry => `<article class="person row"><div><strong>${escape(entry.name)}</strong>
-        <small>${entry.active ? 'Activo' : 'Inactivo'}${entry.mode ? ' · ' + typeDetails[entry.mode] : ''}</small></div>
-        <button class="action" data-catalog="${group}" data-entry="${escape(entry.id)}" aria-label="Editar ${escape(entry.name)}">Editar</button></article>`).join('')}</section>`).join('')}</div>`;
+        <small class="catalog-status ${entry.active?'is-active':''}">${entry.active ? 'Activo' : 'Inactivo'}${entry.mode ? ' · ' + typeDetails[entry.mode] : ''}</small></div>
+        <button class="action" data-catalog="${group}" data-entry="${escape(entry.id)}" aria-label="Editar ${escape(entry.name)}">${icon('edit')}Editar</button></article>`).join('')}</section>`).join('')}</div>`;
 }
 const reportModes = {monthly:'Mensual', historical:'Histórico completo', open:'Casos abiertos', deliveries:'Entregas por rango de fechas'};
 const deliveryTypes = {...caseCategories, minuta:'Minutas'};
@@ -1396,11 +1421,15 @@ function render() {
   sessionBar.hidden = false;
   main.classList.remove('gated');
   sessionBar.querySelector('span').textContent = account.email ?? '';
+  sessionBar.querySelector('strong').textContent = canManage() ? 'Administrador' :
+    role === 'research' ? 'Investigación' : 'Analista de riesgos';
+  sessionBar.querySelector('.account b').textContent = (account.email || 'U')[0].toUpperCase();
+  shell.querySelector('[data-more]').classList.toggle('current', ['minutes','people','reports'].includes(view));
   shell.classList.toggle('analyst-nav', !canManage());
   const importButton = canManage() && localData && revision === null
     ? '<div class="card import-card"><p>Hay datos de una versión anterior en este dispositivo.</p><button class="action" data-import>Importar a esta cuenta</button></div>'
     : '';
-  document.querySelectorAll('nav button').forEach(button => {
+  shell.querySelectorAll('nav [data-view]').forEach(button => {
     button.hidden = !canManage() && ['people','reports'].includes(button.dataset.view);
     if (button.dataset.view === view) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
@@ -1422,10 +1451,11 @@ function render() {
     !canManage() && view === 'dashboard' ? ['Dashboard global', 'Consulta los indicadores y la carga de trabajo de todo el equipo.'] : views[view];
   const action = !canManage() || view === 'people' ? '' :
     view === 'linkage' ? '<button type="button" class="action" data-view="cases">Volver a casos</button>' :
-    view === 'minutes' ? '<button type="button" class="action" data-minute-report>Reporte de minutas</button>' :
-    '<button class="action primary" data-edit-case="">+ Nuevo caso</button>' + (view === 'cases'
-      ? ' <button class="action" data-view="linkage">Vincular seguimientos</button> <button class="action" data-csv>Importar Excel</button>' : '');
-  main.innerHTML = `<header><div><div class="eyebrow">Gestión de Riesgos</div><h1 tabindex="-1">${title}</h1><p>${description}</p></div>${action ? `<div class="header-actions">${action}</div>` : ''}</header>
+    view === 'minutes' ? `<button type="button" class="action" data-minute-report>${icon('reports')}Reporte de minutas</button>` :
+    (view === 'cases' ? `<button class="action" data-view="linkage">${icon('link')}Vincular seguimientos</button>
+      <button class="action" data-csv>${icon('upload')}Importar Excel</button>` : '') +
+    `<button class="action primary" data-edit-case="">${icon('plus')}Nuevo caso</button>`;
+  main.innerHTML = `<header><div><h1 tabindex="-1">${title}</h1><p>${description}</p></div>${action ? `<div class="header-actions">${action}</div>` : ''}</header>
     ${importButton}
     ${({ dashboard, cases, linkage, calendar:agenda, people, minutes:minutesView.render })[view]()}`;
   if (view === 'cases') filteredCases();
@@ -1474,7 +1504,7 @@ async function saveAnalystCase(record, values, form) {
   }
 }
 function openForm(title, fields, submit, deleteAttrs = '') {
-  dialog.innerHTML = `<div class="row"><h2 id="dialog-title">${title}</h2><button type="button" class="action" data-cancel aria-label="Cerrar">×</button></div>
+  dialog.innerHTML = `<div class="row"><h2 id="dialog-title">${title}</h2><button type="button" class="action" data-cancel aria-label="Cerrar">${icon('close')}</button></div>
     <form>${fields}<div class="error" role="alert"></div><div class="buttons">${deleteAttrs}
     <button type="button" class="action" data-cancel>Cancelar</button><button type="submit" class="action primary">Guardar</button></div></form>`;
   dialog.setAttribute('aria-labelledby', 'dialog-title');
@@ -2002,6 +2032,15 @@ document.addEventListener('click', event => {
     void save(localData, 'Datos importados a Supabase.');
   }
   if (!ready) return;
+  if ('more' in dataset && canManage()) {
+    const links = [...shell.querySelectorAll('nav [data-secondary]:not([hidden])')];
+    dialog.innerHTML = `<section class="more-menu"><div class="row"><h2 id="dialog-title">Más opciones</h2>
+      <button class="action" data-cancel aria-label="Cerrar">${icon('close')}</button></div>
+      ${links.map(button=>button.outerHTML).join('')}</section>`;
+    dialog.setAttribute('aria-labelledby','dialog-title');
+    dialog.showModal();
+    return;
+  }
   if ('inboxTab' in dataset && view==='inbox') {
     reviews.select(dataset.inboxTab);
     render();
@@ -2086,12 +2125,14 @@ document.addEventListener('click', event => {
   }
   if ('view' in dataset && Object.hasOwn(views, dataset.view)
       && (canManage() || ['dashboard','cases','calendar','minutes','inbox'].includes(dataset.view))) {
+    if (button.closest('.more-menu')) { dialog.close(); dialog.replaceChildren(); }
     if (dataset.view === 'inbox') { void openInbox(); return; }
     view = dataset.view;
     render();
     if (view === 'minutes') void minutesView.refresh();
     if (view === 'reports') void refreshReportMinutes(true);
     window.scrollTo(0, 0);
+    main.focus({preventScroll:true});
   }
   if (canManage() && view === 'minutes' && 'minuteReport' in dataset) {
     reportSettings = { ...defaultReport(), mode:'deliveries', deliveryTypes:['minuta'] };

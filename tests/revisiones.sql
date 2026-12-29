@@ -22,7 +22,12 @@ begin
     raise exception 'Acceso ajeno';
   exception when insufficient_privilege then null; end;
   perform set_config('test.uid',analyst,true);
-  prepared := risk_doc_action('A',null,'prepare',doc);
+  begin
+    perform risk_doc_action('A',null,'prepare',jsonb_set(doc,'{files,0,name}',to_jsonb(repeat('ñ',251)||'.docx')));
+    raise exception 'Se aceptó un nombre de 256 caracteres';
+  exception when others then if sqlerrm not like 'El nombre no puede superar 255%' then raise; end if; end;
+  prepared := risk_doc_action('A',null,'prepare',jsonb_set(doc,'{files,0,name}',to_jsonb(repeat('ñ',250)||'.docx')));
+  assert prepared#>>'{files,0,name}' = repeat('ñ',250)||'.docx';
   insert into storage.objects values('risk-reviews',prepared#>>'{files,0,path}',meta);
   begin
     perform risk_doc_action('A',null,'send',prepared);

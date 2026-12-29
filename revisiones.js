@@ -1,5 +1,18 @@
 import { unzipSync } from './fflate.js';
 
+const maxNameLength = 255;
+function fileProblem(file, selected) {
+  if (selected.length >= 5) return 'Solo puedes adjuntar 5 archivos por envío.';
+  if (!/^.+[.]docx$/i.test(file.name)) return 'Selecciona un documento de Word con extensión .docx.';
+  if (/[\/\\\x00-\x1f\x7f-\x9f]/.test(file.name)) return 'El nombre contiene caracteres no admitidos.';
+  const length = Array.from(file.name).length;
+  if (length > maxNameLength)
+    return `El nombre tiene ${length} caracteres. Acórtalo a ${maxNameLength} como máximo, incluida la extensión.`;
+  if (!file.size || file.size > 5242880) return 'Cada archivo debe pesar entre 1 byte y 5 MB.';
+  if (selected.some((other) => other.name === file.name)) return 'Este nombre ya está en la lista.';
+  return '';
+}
+
 const bucket = 'risk-reviews';
 const mime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const sizeText = (n) => (n < 1048576 ? Math.ceil(n / 1024) + ' KB' : (n / 1048576).toFixed(1) + ' MB');
@@ -164,7 +177,7 @@ export function createReviews({
     </div>
     <section class="inbox-card">
       <div class="inbox-tools"><h2>${counts[selected][0]}</h2>
-        <label>${icon('search')}<input type="search" aria-label="Buscar en la bandeja" placeholder="Buscar en la bandeja" id="inbox-search" value="${e(query)}"></label>
+        <label>${icon('search')}<input type="search" aria-label="Buscar en la bandeja" placeholder="Buscar caso o archivo" id="inbox-search" value="${e(query)}"></label>
         <select aria-label="Tipo de etapa" id="inbox-kind"><option value="">Todas</option>
           ${['Matriz de riesgos', 'Matriz con investigación', 'Seguimiento'].map((type) => `<option ${kind === type ? 'selected' : ''}>${type}</option>`).join('')}
         </select></div>
@@ -181,9 +194,16 @@ export function createReviews({
       (r) =>
         category(r) === selected &&
         (!kind || stage(r) === kind) &&
-        normalize([r.topic, r.number, reference(r), r.office, person(r.person)].join(' ')).includes(
-          normalize(query.trim()),
-        ),
+        normalize(
+          [
+            r.topic,
+            r.number,
+            reference(r),
+            r.office,
+            person(r.person),
+            ...(get(r)?.files || []).map((f) => f.name),
+          ].join(' '),
+        ).includes(normalize(query.trim())),
     );
     list.sort((a, b) =>
       selected === 'closed'
@@ -232,6 +252,8 @@ export function createReviews({
     const deciding = admin() && item?.state === 'review';
     const sending = !admin() && item?.state !== 'review';
     const proposed = item?.date ?? '';
+    const fileLabel = (file) =>
+      `<span class="doc-info"><bdi>${e(file.name)}</bdi><small>DOCX · ${sizeText(file.size)}</small></span>`;
     const fieldset = `<div class="doc-dates">
       <label>Fecha de cierre<input type="date" name="date" value="${e(proposed || (deciding ? today() : ''))}" min="${e(record.assigned)}" max="${today()}"></label>
       <label>Oficio de respuesta<input name="office" placeholder="ST/DIPT/DRIGCT No. 123" maxlength="100" value="${e(item?.office)}"></label></div>`;
@@ -251,16 +273,17 @@ export function createReviews({
                 file,
                 i,
               ) => `<button class="doc-file" type="button" aria-label="Descargar ${e(file.name)}" data-doc-download="${i}">
-            ${icon('minutes')}<span>${e(file.name)}<small>${sizeText(file.size)}</small></span>${icon('download')}</button>`,
+            ${icon('minutes')}${fileLabel(file)}${icon('download')}</button>`,
             )
             .join('')}
           <p>${dateTime.format(new Date(item.updated))}${item.office ? ' · ' + e(item.office) : ''}${item.date ? ' · Cierre propuesto ' + formatDate(item.date) : ''}</p>
         </section>`
             : ''
         }
+        <div class="doc-task">
         ${
           deciding
-            ? `<div class="doc-choice">
+            ? `<div class="doc-choice" role="radiogroup" aria-label="Acción de revisión">
           <label><input type="radio" name="decision" value="return" checked>Devolver con ajustes</label>
           <label><input type="radio" name="decision" value="close">Finalizar caso</label>
         </div>`
@@ -269,9 +292,11 @@ export function createReviews({
         ${
           sending || deciding
             ? `<fieldset class="doc-send">
+          <div class="doc-capacity" role="status" aria-atomic="true">0 de 5 archivos</div>
           <label class="doc-drop">${icon('upload')}<b>${sending ? 'Adjuntar documentos' : 'Adjuntar correcciones (opcional)'}</b>
-          <span>Hasta 5 archivos .docx de 5 MB cada uno</span>
-          <input name="documents" type="file" multiple accept=".docx,${mime}" aria-label="Seleccionar documentos"></label>
+          <span id="doc-limits">DOCX · Hasta 5 MB por archivo<br>Nombres de hasta ${maxNameLength} caracteres, incluida la extensión</span>
+          <input name="documents" type="file" multiple accept=".docx,${mime}" aria-label="Seleccionar documentos" aria-describedby="doc-limits doc-rejected"></label>
+          <p id="doc-rejected" role="alert"></p>
           <div class="doc-selected"></div>
           ${item ? '<p>Si adjuntas archivos, reemplazarán el conjunto completo. Incluye todos los que deban conservarse.</p>' : ''}
           <label>${deciding ? 'Indica qué debe corregir el analista' : 'Mensaje para revisión (opcional)'}
@@ -287,7 +312,8 @@ export function createReviews({
             : ''
         }
         ${!sending && !deciding ? `<p>${admin() ? 'El analista debe enviar una nueva versión.' : 'El administrador tiene el turno de revisión.'}</p>` : ''}
-        <p class="error" role="alert"></p><p class="doc-progress" role="status"></p>
+        </div>
+        <p class="error" role="alert" tabindex="-1"></p><p class="doc-progress" role="status"></p>
         <div class="doc-buttons">
           ${admin() ? '<button type="button" class="doc-discard">Cancelar revisión</button>' : ''}
           <button type="button" class="action" data-cancel>Volver</button>
@@ -303,10 +329,14 @@ export function createReviews({
     const client = getClient();
     const current = session;
     const files = [];
+    const rejected = form.querySelector('#doc-rejected');
     const showFiles = () => {
+      const total = files.reduce((sum, file) => sum + file.size, 0);
+      form.querySelector('.doc-capacity').textContent =
+        `${files.length} de 5 archivos${total ? ' · ' + sizeText(total) : ''}`;
       form.querySelector('.doc-selected').innerHTML = files
         .map(
-          (f, i) => `<div>${icon('minutes')}<span>${e(f.name)} · ${sizeText(f.size)}</span>
+          (f, i) => `<div>${icon('minutes')}${fileLabel(f)}
         <button type="button" data-remove-file="${i}" aria-label="Quitar ${e(f.name)}">×</button></div>`,
         )
         .join('');
@@ -322,14 +352,13 @@ export function createReviews({
         form.querySelector('[type=submit]').textContent = close ? 'Confirmar cierre' : 'Devolver al analista';
       }
       if (input.name === 'documents') {
-        for (const f of input.files) {
-          if (files.length >= 5 || !/^[^/\\]{1,155}\.docx$/i.test(f.name) || !f.size || f.size > 5242880)
-            error.textContent =
-              'Solo se admiten 5 archivos .docx de hasta 5 MB cada uno, con nombres de hasta 160 caracteres.';
-          else if (files.some((existing) => existing.name === f.name))
-            error.textContent = 'Ya hay un archivo con ese nombre.';
-          else files.push(f);
+        const problems = [];
+        for (const file of input.files) {
+          const reason = fileProblem(file, files);
+          if (reason) problems.push(`${file.name} — ${reason}`);
+          else files.push(file);
         }
+        rejected.textContent = problems.join('\n');
         input.value = '';
         showFiles();
       }
@@ -338,8 +367,12 @@ export function createReviews({
       const btn = event.target.closest('button');
       if (!btn) return;
       if ('removeFile' in btn.dataset) {
-        files.splice(Number(btn.dataset.removeFile), 1);
+        const index = Number(btn.dataset.removeFile);
+        files.splice(index, 1);
+        rejected.textContent = error.textContent = '';
         showFiles();
+        const remaining = form.querySelectorAll('[data-remove-file]');
+        (remaining[index] || remaining[index - 1] || form.elements.documents).focus();
       }
       if ('docDownload' in btn.dataset) {
         btn.disabled = true;
@@ -371,7 +404,8 @@ export function createReviews({
         office: values.get('office')?.trim() || null,
       };
       if (action === 'send' && !files.length) {
-        error.textContent = 'Adjunta al menos un documento Word.';
+        rejected.textContent = 'Adjunta al menos un documento Word.';
+        form.elements.documents.focus();
         return;
       }
       if (action === 'return' && !input.message) {
@@ -454,17 +488,20 @@ export function createReviews({
       } catch (err) {
         if (session !== current) return;
         error.textContent =
-          err.code === '40001' || err.code === '42501'
-            ? 'El turno o la asignación cambió. Vuelve a la bandeja y actualiza.'
-            : err.code === 'P0001' || err.message?.startsWith('El archivo')
-              ? err.message
-              : 'No se pudo confirmar el envío. Actualiza la bandeja y comprueba la conexión y el espacio disponible.';
+          err.message === 'Documento inválido' && files.some((file) => Array.from(file.name).length > 160)
+            ? 'El servidor aún rechaza nombres largos. Pide al administrador que actualice revisiones.sql en Supabase.'
+            : err.code === '40001' || err.code === '42501'
+              ? 'El turno o la asignación cambió. Vuelve a la bandeja y actualiza.'
+              : err.code === 'P0001' || err.message?.startsWith('El archivo')
+                ? err.message
+                : 'No se pudo confirmar el envío. Actualiza la bandeja y comprueba la conexión y el espacio disponible.';
       } finally {
         dialog.removeEventListener('cancel', block);
         if (!committed) {
           progress.textContent = '';
           form.removeAttribute('aria-busy');
           controls.forEach((el) => (el.disabled = false));
+          if (error.textContent) error.focus();
         }
       }
     }

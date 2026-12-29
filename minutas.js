@@ -49,7 +49,7 @@ export function createMinutesView({ main, dialog, getClient, getRoster, isAdmin,
     const status = failure
       ? `<p class="error" role="alert">${escape(failure)}</p>`
       : !snapshot ? '<p role="status">Cargando vista previa…</p>' : '';
-    return `<section class="card">
+    return `<section class="card minutes-panel">
       <div class="toolbar minutes-toolbar">
         <label>Mes<input type="month" id="minutes-period" min="1900-01" value="${period}" required ${saving ? 'disabled' : ''}></label>
         <div class="buttons"><button type="button" class="action" data-minute-action="refresh" ${saving ? 'disabled' : ''}>Actualizar vista</button>${linkControl}${control}</div>
@@ -63,8 +63,8 @@ export function createMinutesView({ main, dialog, getClient, getRoster, isAdmin,
       ${snapshot.minutes.length ? `<div class="table-scroll" tabindex="0" role="region" aria-label="Vista previa de minutas">
         <table class="minutes-table"><thead><tr><th scope="col">Correlativo</th><th scope="col">Fecha</th><th scope="col">Minuta</th>
         <th scope="col">Tema</th><th scope="col">Persona</th>${snapshot.open ? '<th scope="col"><span class="visually-hidden">Acciones</span></th>' : ''}</tr></thead>
-        <tbody>${snapshot.minutes.map(entry => `<tr><td>${entry.number}</td><td><time datetime="${escape(entry.date)}">${escape(formatDate(entry.date))}</time></td>
-          <td>${escape(identifier(entry.number, entry.date))}</td><td>${escape(entry.topic)}</td><td>${escape(entry.person)}</td>
+        <tbody>${snapshot.minutes.map(entry => `<tr><td data-label="Correlativo">${entry.number}</td><td data-label="Fecha"><time datetime="${escape(entry.date)}">${escape(formatDate(entry.date))}</time></td>
+          <td data-label="Minuta">${escape(identifier(entry.number, entry.date))}</td><td data-label="Tema">${escape(entry.topic)}</td><td data-label="Persona">${escape(entry.person)}</td>
           ${snapshot.open ? `<td>${entry.editable ? `<button type="button" class="action" data-minute-action="edit" data-minute-id="${escape(entry.id)}" aria-label="Editar minuta ${entry.number}">Editar</button>` : ''}</td>` : ''}</tr>`).join('')}</tbody>
         </table></div>` : `<p class="empty">${snapshot.open ? 'Todavía no hay minutas en este mes.' : snapshot.closedAt ? 'Este mes se cerró sin minutas.' : 'El administrador puede abrir este mes después de cerrar el anterior.'}</p>`}
         ${adminActions ? `<div class="buttons minutes-actions">${adminActions}</div>` : ''}
