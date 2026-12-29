@@ -1,3 +1,5 @@
+[← Volver al proyecto](README.md)
+
 # Revisión documental de casos
 
 ## Activar en Gestión de Riesgos
@@ -36,12 +38,4 @@ La bandeja cuenta cada matriz, investigación y seguimiento por separado. **Caso
 
 ## Pruebas locales
 
-Con Node.js 24 y Chromium, ejecuta desde la raíz del repositorio los siguientes comandos. Las dependencias se usan solo para las pruebas.
-
-```sh
-npm install --no-save --no-package-lock playwright @electric-sql/pglite@0.6.4
-npx playwright install chromium
-node --test tests/*.test.cjs
-```
-
-Si ya tienes Chromium puedes omitir su instalación e indicar su ejecutable con la variable `CHROMIUM_PATH`. Las pruebas usan PostgreSQL local en memoria, cuentas ficticias y una simulación de la API de Storage. El archivo `tests/revisiones.sql` pertenece exclusivamente a ese entorno.
+La [guía de pruebas locales](docs/configuracion.md#pruebas-locales) explica cómo comprobar el flujo con cuentas ficticias, PostgreSQL en memoria y almacenamiento simulado.
