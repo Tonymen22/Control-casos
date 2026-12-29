@@ -1,0 +1,275 @@
+// Prueba de integración local. No lee credenciales ni llama a Supabase.
+const { test } = require('node:test');
+const { resolve } = require('node:path');
+const assert = require('node:assert/strict');
+const { PGlite } = require('@electric-sql/pglite');
+const { chromium } = require('playwright');
+const fs = require('node:fs');
+test('Revisión y corrección de DOCX entre analista y administrador con permisos de PostgreSQL', async (t) => {
+  const db = new PGlite();
+  const q = async (sql, p = []) => (await db.query(sql, p)).rows;
+  t.after(() => db.close());
+  await db.exec(`create schema auth; create role anon;create role authenticated;
+create table auth.users(id uuid primary key);
+create function auth.uid() returns uuid language sql stable as $$ select current_setting('test.uid')::uuid $$;
+grant usage on schema auth to authenticated;
+create schema storage; create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);
+create table storage.objects(bucket_id text,name text,metadata jsonb, primary key(bucket_id,name));
+alter table storage.objects enable row level security;
+grant usage on schema storage to authenticated;
+grant all on storage.objects to authenticated;`);
+  for (let f of ['supabase.sql', 'revisiones.sql', 'revisiones.sql']) await db.exec(fs.readFileSync(f, 'utf8'));
+
+  await db.exec(fs.readFileSync('tests/revisiones.sql', 'utf8'));
+  const { zipSync, strToU8 } = await import(resolve('fflate.js'));
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, args: ['--lang=es-419'] });
+  t.after(() => browser.close());
+  const admin = '00000000-0000-0000-0000-000000000001';
+  const analyst = '00000000-0000-0000-0000-000000000002';
+  const people = ['María López', 'Carlos Gómez', 'Andrés Soto', 'Ana Torres'].map((name, i) => ({
+    id: String(i + 2),
+    name,
+    active: true,
+  }));
+  const types = ['matrix', 'research', 'followup'].map((mode, i) => ({
+    mode,
+    id: mode,
+    name: ['Matriz de riesgos', 'Investigación con matriz de riesgos', 'Seguimiento de matriz de riesgos'][i],
+    active: true,
+  }));
+  const departments = [{ id: 'a', name: 'Tecnología', active: true }];
+  const cases = [
+    'Continuidad operativa de servicios digitales',
+    'Seguridad de la información',
+    'Evaluación del inventario de activos',
+    'Gestión de proveedores',
+    'Plan de recuperación ante desastres',
+    'Accesos al centro de datos',
+    'Respaldo de información',
+    'Gestión de riesgos de infraestructura',
+    'Control de accesos remotos',
+  ].map((topic, i) => ({
+    id: String(i),
+    person: String(i < 3 ? 2 : 2 + (i % 4)),
+    topic,
+    number: 'C-' + (150 - i),
+    assigned: '2025-11-01',
+    due: '2026-12-' + (27 + (i % 5)),
+    closed: i === 8,
+    closedAt: i === 8 ? '2026-12-10' : '',
+    responseOffice: i === 8 ? 'OF-8' : '',
+    matrix: 'MRT-' + (20 + i) + '-2026',
+    followupNumber: 'SEG-' + (80 + i) + '-2026',
+    type: types[i % 3].mode,
+    department: 'a',
+  }));
+  const workspace = { people, types, departments, cases, researchers: [] };
+  await db.exec(`insert into auth.users values ('${admin}'),('${analyst}');
+insert into risk_access values ('${admin}','${admin}','admin',null),('${analyst}','${admin}','risk','2');
+insert into risk_workspace(owner_id,payload) values ('${admin}','${JSON.stringify(workspace)}');
+set role authenticated;`);
+  const seen = [];
+  const store = new Map();
+  let failClean = false;
+  let page;
+  async function as(user) {
+    await q("select set_config('test.uid',$1,false)", [user]);
+    if (page) await page.close();
+    page = await browser.newPage({
+      serviceWorkers: 'block',
+      locale: 'es-GT',
+      viewport: { width: 1440, height: 920 },
+    });
+    page.on('pageerror', (err) => {
+      seen.push(err);
+      console.error(err);
+    });
+    page.setDefaultTimeout(12000);
+    await page.clock.setFixedTime(new Date('2026-12-29T15:00:00Z'));
+    await page.exposeFunction('call', async (name, p) => {
+      try {
+        if (name === 'membership') return { data: (await q('select * from public.risk_access'))[0] };
+        if (name === 'workspace') return { data: (await q('select * from public.risk_workspace'))[0] };
+        if (name === 'risk_global_dashboard') return { data: { departments: [] } };
+        if (name === 'upload') {
+          const { path, data, size, mime } = p;
+          await q("insert into storage.objects values ('risk-reviews',$1,$2)", [
+            path,
+            JSON.stringify({ size, mimetype: mime }),
+          ]);
+          store.set(path, data);
+          return { data: { path } };
+        }
+        if (name === 'download') {
+          assert.equal((await q('select name from storage.objects where name=$1', [p])).length, 1);
+          return store.get(p);
+        }
+        if (name === 'remove') {
+          if (failClean) return { error: 'offline' };
+          const result = await q('delete from storage.objects where name=any($1::text[]) returning name', [p]);
+          for (let row of result) store.delete(row.name);
+          return { data: result };
+        }
+        if (name === 'risk_doc_action')
+          return {
+            data: (
+              await q('select risk_doc_action($1,$2,$3,$4) as r', [
+                p.p_id,
+                p.p_token,
+                p.p_action,
+                JSON.stringify(p.p_input),
+              ])
+            )[0].r,
+          };
+        assert(['risk_my_cases', 'risk_doc_cleanup', 'risk_doc_inbox'].includes(name));
+        return { data: (await q('select ' + name + '() as r'))[0].r };
+      } catch (err) {
+        console.error(name, err.message, err.where);
+        return { error: { message: err.message, code: err.code } };
+      }
+    });
+    await page.route('**/*', (r) => {
+      const url = new URL(r.request().url());
+      if (url.hostname === 'cdn.jsdelivr.net')
+        return r.fulfill({
+          contentType: 'application/javascript',
+          headers: { 'Access-Control-Allow-Origin': '*' },
+          body: `
+ export function createClient(){return {
+ auth:{onAuthStateChange(f){f('INITIAL_SESSION',{user:{id:'${user}',email:'${user === admin ? 'admin' : 'analista'}@example.com'}})}},
+ from(name){return {select(){return this},eq(){return this},maybeSingle(){return call(name==='risk_access'?'membership':'workspace')}}},
+ rpc:call,
+ storage:{from(name){return {
+ async upload(path,file,opt){return call('upload',{path,size:file.size,mime:file.type,data:Array.from(new Uint8Array(await file.arrayBuffer()))})},
+ async download(path){return {data:new Blob([new Uint8Array(await call('download',path))])}},
+ remove(paths){return call('remove',paths)}
+ }}}
+ }}`,
+        });
+      if (url.hostname !== 'app.test') return r.abort();
+      if (url.pathname === '/supabase-config.js')
+        return r.fulfill({
+          contentType: 'application/javascript',
+          body: 'export const projectUrl="https://example.test", publishableKey="test";',
+        });
+      return r.fulfill({ path: resolve('.' + url.pathname) });
+    });
+    await page.goto('https://app.test/index.html');
+    if (user === admin) await click('[data-view=inbox]');
+    await page.waitForSelector('.inbox-card');
+  }
+  const click = (sel) => page.click(sel);
+  const capture = async (name) => {
+    if (process.env.SCREENSHOT_DIR)
+      await page.screenshot({ path: resolve(process.env.SCREENSHOT_DIR, name + '.png') });
+  };
+  const openCase = async (id) => {
+    await click('[data-review-id="' + id + '"]');
+    await page.waitForSelector('#doc-form');
+  };
+  const doc = (name) => ({
+    name: name + '.docx',
+    mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    buffer: Buffer.from(
+      zipSync({
+        '[Content_Types].xml': strToU8(
+          '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+        ),
+        '_rels/.rels': strToU8(
+          '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+        ),
+        'word/document.xml': strToU8(
+          '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>' +
+            name +
+            '</w:t></w:r></w:p></w:body></w:document>',
+        ),
+      }),
+    ),
+  });
+  const submit = async () => {
+    await page.evaluate(() => (document.querySelector('#notice').textContent = ''));
+    await click('#doc-form [type=submit]');
+    await page.waitForSelector('dialog', { state: 'hidden' });
+    await page.waitForFunction(() => document.querySelector('#notice').textContent !== '');
+    await page.waitForSelector('dialog[open]', { state: 'detached' });
+  };
+  const upload = (...names) => page.setInputFiles('input[type=file]', names.map(doc));
+  await as(analyst);
+  await capture('analyst');
+  await openCase(0);
+  await page.setInputFiles('input[type=file]', { ...doc('no'), buffer: Buffer.from('not a DOCX') });
+  await click('#doc-form [type=submit]');
+  await page.waitForSelector('.doc-dialog .error:not(:empty)');
+  await click('[data-remove-file]');
+  await upload('Matriz de riesgos', 'Anexo de controles');
+  await page.fill('[name=message]', 'Adjunto la matriz y el anexo con los controles revisados.');
+  await capture('prepare');
+  await submit();
+  for (let id of [1, 2, 4]) {
+    await openCase(id);
+    await upload('Informe');
+    await submit();
+  }
+  assert.equal(store.size, 5);
+  await as(admin);
+  await capture('admin');
+  await page.fill('#inbox-search', 'informacion');
+  assert.equal(await page.locator('button.inbox-row').count(), 1);
+  await page.fill('#inbox-search', '');
+  await page.selectOption('#inbox-kind', { label: 'Seguimiento' });
+  assert.equal(await page.locator('button.inbox-row').count(), 1);
+  await page.selectOption('#inbox-kind', '');
+  await openCase(0);
+  await capture('review');
+  const download = page.waitForEvent('download');
+  await click('[data-doc-download="0"]');
+  assert.equal((await download).suggestedFilename(), 'Matriz de riesgos.docx');
+  await upload('Matriz con comentarios', 'Anexo de controles');
+  await page.fill(
+    '[name=message]',
+    'Ajusta la valoración del riesgo en la sección 3. Dejé comentarios en la matriz.',
+  );
+  await submit();
+  assert.equal(store.size, 5);
+  await as(analyst);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await capture('analyst-mobile');
+  await openCase(0);
+  await capture('changes-mobile');
+  await upload('Matriz final', 'Anexo final');
+  await click('#doc-form summary');
+  await page.fill('[name=office]', 'ST/DIPT/DRIGCT No. 321');
+  await page.fill('[name=date]', '2026-12-23');
+  await submit();
+  await as(admin);
+  assert.equal(store.size, 5);
+  await openCase(0);
+  await click('[value=close]');
+  await capture('close');
+  assert.equal(await page.inputValue('[name=date]'), '2026-12-23');
+  failClean = true;
+  page.once('dialog', (dialog) => dialog.accept());
+  await submit();
+  await page.waitForSelector('.inbox-warning');
+  failClean = false;
+  await click('.inbox-header [data-reload]');
+  await page.waitForSelector('.inbox-warning', { state: 'hidden' });
+  assert.equal(store.size, 3);
+  assert.equal((await q('select payload from risk_workspace'))[0].payload.cases[0].closed, true);
+  await openCase(2);
+  page.once('dialog', (d) => d.accept());
+  await click('.doc-discard');
+  await page.waitForSelector('[data-review-id="2"]', { state: 'detached' });
+  assert.equal(store.size, 2);
+  for (let width of [320, 390, 650, 768, 810, 1024, 1280, 1440]) {
+    await page.setViewportSize({ width, height: 850 });
+    const extra = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    assert.equal(extra, 0, 'Ancho ' + width);
+    if (width === 390) await capture('admin-mobile');
+  }
+  await click('[data-view=cases]');
+  await capture('cases');
+  await click('[data-view=dashboard]');
+  await capture('dashboard');
+  assert.equal(seen.length, 0);
+});

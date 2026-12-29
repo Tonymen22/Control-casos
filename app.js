@@ -1,3 +1,4 @@
+import { createReviews } from './revisiones.js?v=29';
 import { createMinutesView } from './minutas.js?v=27';
 'use strict';
 const main = document.querySelector('#main');
@@ -53,6 +54,11 @@ let generation = 0;
 const shell = document.querySelector('aside');
 const sessionBar = document.querySelector('#session');
 const iconPaths = {
+  inbox:'M3 13l3-9h12l3 9v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z M3 13h5l2 3h4l2-3h5',
+  edit:'M4 16L16 4l4 4L8 20H4z M13 7l4 4M12 20h9',
+  upload:'M12 16V3m-5 5 5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4',
+  search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6',
+  next:'M9 6l6 6-6 6',
   dashboard:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
   cases:'M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M3 10h18',
   calendar:'M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z M7 3v4m10-4v4M3 10h18',
@@ -77,6 +83,7 @@ sessionBar.querySelector('[data-reload]').insertAdjacentHTML('afterbegin', icon(
 sessionBar.querySelector('[data-logout]').insertAdjacentHTML('afterbegin', icon('logout'));
 
 const views = {
+  inbox: ['Bandeja','Revisión de documentos'],
   dashboard: ['Dashboard', 'Consulta la carga de trabajo y los próximos vencimientos.'],
   cases: ['Casos', 'Registra, asigna y actualiza los casos de riesgos.'],
   linkage: ['Vincular seguimientos', 'Revisa la matriz de origen y los datos de cada etapa antes de confirmar el vínculo.'],
@@ -161,18 +168,27 @@ const minutesView = createMinutesView({
   getRoster: () => ['people', 'researchers'].flatMap(group => sortedCatalog(group).map(person => ({...person, group}))),
   redraw: render, openForm, notify, escape, formatDate, monthFormat, today,
 });
+const reviews = createReviews({
+  main,dialog,getClient:()=>client, admin:canManage, records:()=>data.cases,recordById:id=>recordById(id),
+  person:nameOf,stage:r=>stageName(r),reference:r=>stageReference(r),escape,formatDate,today,daysLeft,
+  icon,notify,refresh:()=>loadWorkspace(),edit:caseEditor,validOffice:value=>actualOffice(value)
+});
 function daysLeft(due) {
   return (Date.parse(due) - Date.parse(today())) / 86400000;
 }
 function status(record) {
-  if (record.closed) return ['Cerrado', 'done'];
-  if (record.closureReview) return ['En revisión de cierre', 'in-review'];
+  if (record.closed) return ['Finalizado', 'done'];
+  if (record.closureReview) return ['Cierre en revisión', 'in-review'];
+  const phase = reviews.category(record);
+  if (phase === 'review') return ['En revisión documental', 'in-review'];
+  if (phase === 'changes') return ['Requiere ajustes', 'soon'];
   if (!record.due) return ['Sin plazo', ''];
   const days = daysLeft(record.due);
   if (days < 0) return ['Vencido', 'late'];
   if (days === 0) return ['Vence hoy', 'soon'];
-  if (days <= 7) return ['Próximo', 'soon'];
-  return ['Pendiente', ''];
+  if (days === 1) return ['Vence mañana', 'soon'];
+  if (days <= 7) return ['Vence en ' + days + ' días', 'soon'];
+  return ['En elaboración', ''];
 }
 function notify(message) {
   const notice = document.querySelector('#notice');
@@ -227,9 +243,11 @@ async function loadWorkspace({ quiet = false } = {}) {
     const summary = admin ? null : await client.rpc('risk_global_dashboard');
     if (request !== generation) return;
     if (summary?.error || (summary && !summary.data)) throw new Error('Dashboard no disponible');
+    await reviews.load(admin);
+    if (request !== generation) return;
     globalDashboard = summary?.data;
     if (role !== nextRole) {
-      view = admin ? 'dashboard' : 'cases';
+      view = admin ? 'dashboard' : reviews.available() ? 'inbox' : 'cases';
       filter = '';
       drillFilter = null;
       caseTab = '';
@@ -261,6 +279,7 @@ function activateSession(session) {
   const user = session?.user;
   if (user?.id === account?.id && ready) return;
   generation++;
+  reviews.reset();
   account = user;
   role = undefined;
   analystCatalogId = undefined;
@@ -319,6 +338,10 @@ async function save(next, message) {
       return;
     }
     revision = row.revision;
+    if (reviews.available()) {
+      await reviews.load(true);
+      if (request !== generation) return;
+    }
     data = next;
     if (dialog.open) dialog.close();
     render();
@@ -435,7 +458,7 @@ function openTimeline(id) {
       return `<li><div class="row"><div><h3>${stageName(stage)}</h3><p>${escape(stageReference(stage))}</p></div>
         <span class="pill ${tone}">${label}</span></div>
         ${stage.topic !== record.topic ? `<p>${escape(stage.topic)}</p>` : ''}
-        ${stageFacts(stage)}<button type="button" class="action" data-edit-case="${escape(stage.id)}">Abrir etapa</button></li>`;
+        ${stageFacts(stage)}${reviews.entry(stage)}<button type="button" class="action" data-edit-case="${escape(stage.id)}">Abrir etapa</button></li>`;
     }).join('')}</ol><div class="buttons">${next}</div>`;
   dialog.setAttribute('aria-labelledby','dialog-title');
   if (!dialog.open) dialog.showModal();
@@ -464,9 +487,9 @@ const caseOrders = {
 
 
 const pendingCategories = {
-  review: ['Cierres por revisar', record => !record.closed && Boolean(record.closureReview)],
+  review: ['Por revisar', record => reviews.category(record)==='review'],
   overdue: ['Vencidos', (record,date) => !record.closed && Boolean(record.due) && record.due < date],
-  upcoming: ['Vencen en 7 días', (record,date) => {
+  upcoming: ['Vencen en los próximos 7 días', (record,date) => {
     if (record.closed || !record.due) return false;
     const days = (Date.parse(record.due) - Date.parse(date)) / 86400000;
     return days >= 0 && days <= 7;
@@ -476,11 +499,11 @@ const pendingCategories = {
 };
 function pendingTray() {
   const date = today();
-  return `<section class="card pending-tray"><h2>${canManage() ? 'Bandeja de pendientes' : 'Mis pendientes'}</h2>
+  return `<section class="card pending-tray"><h2>${canManage() ? 'Actividad del equipo' : 'Mi actividad'}</h2>
     <div class="pending-grid">${Object.entries(pendingCategories)
       .filter(([key]) => key !== 'followups' || canManage())
       .map(([key,[label,match]]) => `<button type="button" class="pending-option pending-${key}" data-pending="${key}">
-        <span>${key === 'review' && !canManage() ? 'En revisión de cierre' : label}</span><strong>${data.cases.filter(record => match(record,date)).length}</strong>
+        <span>${key === 'review' && !canManage() ? 'En revisión' : label}</span><strong>${data.cases.filter(record => match(record,date)).length}</strong>
         <span aria-hidden="true" class="dashboard-chevron">›</span></button>`).join('')}</div></section>`;
 }
 function dashboard() {
@@ -507,7 +530,7 @@ function dashboard() {
       ['Casos registrados',threads.length], ['Casos abiertos',threads.filter(thread => !thread.current.closed).length],
       ['Casos cerrados',threads.filter(thread => thread.current.closed).length]
     ] : [['Etapas del equipo',metrics.total],['Etapas abiertas',metrics.opened],['Etapas cerradas',metrics.closed]]),
-    ['Vencen en 7 días', metrics.upcoming], ['Vencidos', metrics.overdue], ['Abiertos sin plazo', metrics.undated],
+    ['Vencen en los próximos 7 días', metrics.upcoming], ['Vencidos', metrics.overdue], ['Abiertos sin plazo', metrics.undated],
     ['Etapas cerradas este mes', metrics.closed_month],
     ['Cerrados a tiempo', metrics.measurable ? metrics.on_time + ' / ' + metrics.measurable : '—'],
     ['Promedio de cierre (días calendario)', metrics.average_days == null ? '—' :
@@ -566,9 +589,9 @@ function dashboard() {
       ${data.cases.map(record => ({record, date: followupDate(record)})).filter(item => item.date)
         .sort((a,b) => a.date.localeCompare(b.date)).slice(0,8).map(({record,date}) =>
           `<button class="event event-reminder" data-start-followup="${escape(record.id)}">
-          <strong>${escape(record.topic)}</strong><span>${date < todayDate ? 'Pendiente desde' : 'Programado para'} ${formatDate(date)} · ${escape(nameOf(record.person))}</span></button>`).join('')
+          <strong>${escape(record.topic)}</strong><span>${date < todayDate ? 'Vencido desde' : 'Programado para'} ${formatDate(date)} · ${escape(nameOf(record.person))}</span></button>`).join('')
         || '<p class="empty">Sin seguimientos pendientes.</p>'}</section>` : ''}
-    <section class="card"><h2 class="section-title">${canManage() ? 'Plazos pendientes' : 'Mis próximos plazos'}</h2>${caseRows(remaining.sort(sortDue).slice(0, 8), 'Aquí aparecerán los plazos de los casos abiertos.')}</section>`;
+    <section class="card"><h2 class="section-title">${canManage() ? 'Plazos del equipo' : 'Mis plazos'}</h2>${caseRows(remaining.sort(sortDue).slice(0, 8), 'Aquí aparecerán los plazos de los casos abiertos.')}</section>`;
 }
 function filteredCases() {
   const date = today();
@@ -587,7 +610,7 @@ function cases() {
   return `<section class="card"><div class="case-tabs" role="group" aria-label="Filtrar por etapa">
     ${tabs.map(([mode,label]) => `<button type="button" class="case-tab case-kind-${mode || 'all'}" data-case-tab="${mode}"
       aria-pressed="${mode === caseTab}">${label}</button>`).join('')}</div>
-    ${pendingFilter ? `<div class="toolbar active-filter"><strong>${pendingFilter === 'review' && !canManage() ? 'En revisión de cierre' : pendingCategories[pendingFilter][0]}</strong>
+    ${pendingFilter ? `<div class="toolbar active-filter"><strong>${pendingFilter === 'review' && !canManage() ? 'En revisión' : pendingCategories[pendingFilter][0]}</strong>
       <button type="button" class="action" data-clear-drill>Limpiar filtro</button></div>` : ''}${drillFilter ? `<div class="toolbar active-filter">
     <span><strong>${({people:'Analista', departments:'Dependencia solicitante', types:'Etapa', threads:'Etapas registradas'})[drillFilter.kind]}</strong> · ${escape(drillFilter.label)}</span>
     <button class="action" data-clear-drill>Limpiar filtro</button></div>` : ''}<div class="toolbar"><input id="search" type="search" aria-label="Buscar casos" placeholder="Buscar por correlativo, caso, oficio o tema" value="${escape(query)}">
@@ -750,24 +773,25 @@ function followupDate(record, includeLinked = false) {
 }
 function agenda() {
   const controls = `<div class="case-tabs agenda-switch" role="group" aria-label="Vista de agenda">
-    <button type="button" class="case-tab" data-agenda="pending" aria-pressed="${agendaView === 'pending'}">Pendientes</button>
+    <button type="button" class="case-tab" data-agenda="pending" aria-pressed="${agendaView === 'pending'}">Por atender</button>
     <button type="button" class="case-tab" data-agenda="calendar" aria-pressed="${agendaView === 'calendar'}">Calendario mensual</button></div>`;
   if (agendaView === 'calendar') return controls + calendar();
   const date = today();
   const scope = agendaPerson ? data.cases.filter(record => record.person === agendaPerson) : data.cases;
   const open = scope.filter(record => !record.closed);
-  const assigned = open.filter(record => !record.closureReview);
+  const assigned = open.filter(record => reviews.category(record)==='draft');
   const sections = [
-    [canManage() ? 'Cierres por revisar' : 'En revisión de cierre', 'review', open.filter(record => record.closureReview)],
+    [canManage() ? 'Por revisar' : 'En revisión', 'review', open.filter(record => reviews.category(record)==='review')],
+    [canManage() ? 'Devueltos al analista' : 'Por corregir', 'changes', open.filter(record => reviews.category(record)==='changes')],
     ['Vencidos', 'overdue', assigned.filter(record => pendingCategories.overdue[1](record,date))],
     ['Vencen hoy o en los próximos 7 días', 'upcoming', assigned.filter(record => pendingCategories.upcoming[1](record,date))],
-    ['Pendientes sin plazo', 'undated', assigned.filter(record => !record.due)],
+    ['Sin fecha límite', 'undated', assigned.filter(record => !record.due)],
     ['Plazos posteriores', 'later', assigned.filter(record => record.due && daysLeft(record.due) > 7)]
   ];
   const followups = canManage() ? scope.map(record => ({record,date:followupDate(record)}))
     .filter(item => item.date).sort((a,b) => a.date.localeCompare(b.date)) : [];
   return `${controls}<section class="card agenda-summary">
-    <div><h2>${canManage() ? 'Pendientes del equipo' : 'Mis pendientes'}</h2><p>${open.length} casos abiertos${canManage() ? ' · ' + followups.length + ' seguimientos por iniciar' : ''}</p></div>
+    <div><h2>${canManage() ? 'Agenda del equipo' : 'Mi agenda'}</h2><p>${open.length} casos abiertos${canManage() ? ' · ' + followups.length + ' seguimientos por iniciar' : ''}</p></div>
     ${canManage() ? `<label>Analista<select id="agenda-person"><option value="">Todos los analistas</option>
       ${sortedCatalog('people').map(person => `<option value="${escape(person.id)}" ${agendaPerson === person.id ? 'selected' : ''}>${escape(person.name)}</option>`).join('')}
     </select></label>` : ''}</section>
@@ -777,7 +801,7 @@ function agenda() {
     ${canManage() ? `<section class="card agenda-section agenda-upcoming"><h2>Seguimientos por iniciar <span class="pill">${followups.length}</span></h2>
       ${followups.map(({record,date:planned}) => `<button type="button" class="event event-reminder" data-start-followup="${escape(record.id)}">
         <strong>${escape(caseIdentifier(record) || record.number || 'Matriz')} · ${escape(record.topic)}</strong>
-        <span>${planned < date ? 'Pendiente desde' : 'Programado para'} ${formatDate(planned)} · ${escape(nameOf(record.person))}</span></button>`).join('') ||
+        <span>${planned < date ? 'Vencido desde' : 'Programado para'} ${formatDate(planned)} · ${escape(nameOf(record.person))}</span></button>`).join('') ||
         '<p class="empty">Sin seguimientos por iniciar.</p>'}</section>` : ''}`;
 }
 function calendar() {
@@ -1381,6 +1405,14 @@ function render() {
     if (button.dataset.view === view) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
   });
+  const badge = shell.querySelector('[data-review-count]');
+  const waiting = reviews.count();
+  badge.textContent = waiting;
+  badge.hidden = !waiting;
+  if (view === 'inbox') {
+    main.innerHTML = importButton + reviews.render();
+    return;
+  }
   if (view === 'reports') {
     main.innerHTML = importButton + reports();
     return;
@@ -1557,6 +1589,7 @@ function caseEditor(id, source = null, message = '') {
   } : { assigned: today() };
   const record = existing ?? draft;
   const underReview = !record.closed && Boolean(record.closureReview);
+  const documents = reviews.get(record);
   const adminReview = !analyst && underReview;
   const parent = source ?? data.cases.find(item => item.id === record.sourceMatrixId);
   const currentType = record.type ?? (existing ? 'matrix' : '');
@@ -1570,6 +1603,7 @@ function caseEditor(id, source = null, message = '') {
   }
   const field = (key, label, limit, required = true) => `<label>${label}<input name="${key}" value="${escape(record[key])}" maxlength="${limit}" ${required ? 'required' : ''}></label>`;
   openForm(adminReview ? 'Revisar cierre' : existing ? 'Editar caso' : source ? 'Crear seguimiento' : 'Nuevo caso', `
+    ${existing ? reviews.entry(record) : ''}
     ${underReview ? `<section class="closure-review" id="closure-review" data-case-id="${escape(id)}">
       <strong>En revisión de cierre</strong>
       <p>Oficio propuesto <b>${escape(record.closureReview.office)}</b> · Solicitud del ${escape(formatDate(record.closureReview.requestedOn))}</p>
@@ -1729,9 +1763,13 @@ function caseEditor(id, source = null, message = '') {
   if (analyst) {
     dialog.querySelectorAll('input[name], select[name], textarea[name]').forEach(input => {
       const editable = ['topic','department','notes'];
-      if (!record.closed && !underReview) editable.push('state','responseOffice');
+      if (!record.closed && !underReview && !reviews.available()) editable.push('state','responseOffice');
       if (!editable.includes(input.name)) input.disabled = true;
     });
+  }
+  if (documents || (analyst && reviews.available() && !record.closed)) {
+    stateSelect.disabled=true;
+    stateSelect.parentElement.hidden=true;
   }
   if (existing) attachHistory(id);
   const submitButton = dialog.querySelector('form button[type="submit"]');
@@ -1936,6 +1974,18 @@ function catalogEditor(group, id) {
       save({ ...data, [group]: entry ? data[group].map(option => option.id === id ? item : option) : [...data[group], item] }, 'Opción guardada.');
     });
 }
+async function openInbox(tab = '') {
+  reviews.select(tab);
+  view = 'inbox';
+  window.scrollTo(0,0);
+  if (!busy) {
+    main.innerHTML = '<p class="empty" role="status">Actualizando la bandeja…</p>';
+    await loadWorkspace();
+  }
+  if (view !== 'inbox' || !ready) return;
+  if (!main.querySelector('.inbox-card')) render();
+  main.querySelector('h1')?.focus({preventScroll:true});
+}
 document.addEventListener('click', event => {
   const button = event.target.closest('button');
   if (!button) return;
@@ -1952,6 +2002,17 @@ document.addEventListener('click', event => {
     void save(localData, 'Datos importados a Supabase.');
   }
   if (!ready) return;
+  if ('inboxTab' in dataset && view==='inbox') {
+    reviews.select(dataset.inboxTab);
+    render();
+    main.querySelector('[data-inbox-tab][aria-pressed=true]').focus({preventScroll:true});
+    return;
+  }
+  if ('reviewId' in dataset) {
+    if (busy) { notify('Actualizando los casos. Inténtalo de nuevo en un momento.'); return; }
+    reviews.open(dataset.reviewId);
+    return;
+  }
   if (view === 'reports' && canManage()) {
     if ('resetReport' in dataset) {
       reportSettings = defaultReport();
@@ -1974,6 +2035,10 @@ document.addEventListener('click', event => {
   }
   if ('pending' in dataset && view === 'dashboard' && Object.hasOwn(pendingCategories,dataset.pending) &&
       (dataset.pending !== 'followups' || canManage())) {
+    if (dataset.pending==='review') {
+      void openInbox('review');
+      return;
+    }
     pendingFilter = dataset.pending;
     drillFilter = null;
     caseTab = '';
@@ -2020,7 +2085,8 @@ document.addEventListener('click', event => {
     main.querySelector('#search')?.focus();
   }
   if ('view' in dataset && Object.hasOwn(views, dataset.view)
-      && (canManage() || ['dashboard','cases','calendar','minutes'].includes(dataset.view))) {
+      && (canManage() || ['dashboard','cases','calendar','minutes','inbox'].includes(dataset.view))) {
+    if (dataset.view === 'inbox') { void openInbox(); return; }
     view = dataset.view;
     render();
     if (view === 'minutes') void minutesView.refresh();
