@@ -31,7 +31,10 @@ test('Acceso, registro, verificación, recuperación y bloqueo de cuentas sin pe
        resetPasswordForEmail(e,o){return record('forgot',{e,o})},
        updateUser(x){return record('update',x)},async signOut(){on('SIGNED_OUT',null);return record('out')}
       },
-      from(s){record(s);return {select(){return this},eq(){return this},maybeSingle(){return {data:null}}}}
+      rpc(name,x){return record(name,x)},
+      from(s){record(s);return {select(){return this},eq(){return this},maybeSingle(){
+        return {data:window.profile && s==='risk_access'?{role:'admin'}:null}
+      }}}
      }
    }`);
     if (u.hostname !== 'app.test') return route.abort();
@@ -95,5 +98,20 @@ test('Acceso, registro, verificación, recuperación y bloqueo de cuentas sin pe
   await p.waitForSelector('.auth-shell [data-reload]');
   assert.equal(await p.locator('aside').isVisible(), false);
   assert.equal(await p.evaluate(() => window.calls.at(-1)[0]), 'risk_access');
+  await p.evaluate(() => {
+    window.profile = true;
+  });
+  await p.click('.auth-shell [data-reload]');
+  await p.click('nav [data-view=people]');
+  await p.click('[data-link-analyst]');
+  await p.fill('dialog input[name=email]', 'equipo@example.com');
+  await p.selectOption('dialog [name=profile]', 'people:1');
+  p.once('dialog', (d) => d.accept());
+  await p.click('dialog button[type=submit]');
+  await p.waitForSelector('dialog', { state: 'hidden' });
+  assert.deepEqual(await p.evaluate(() => window.calls.at(-1)), [
+    'risk_link_analyst',
+    { p_email: 'equipo@example.com', p_role: 'risk', p_catalog: '1' },
+  ]);
   assert.deepEqual(errors, []);
 });

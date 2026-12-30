@@ -8,6 +8,21 @@ El acceso requiere una cuenta vinculada al equipo. Las capturas muestran datos f
 
 ![Dashboard con la carga por analista, los casos abiertos y los plazos del equipo](docs/capturas/dashboard.png)
 
+## Registro y acceso al equipo
+
+1. En **Crear cuenta**, escribe tu correo y confirma la contraseña. La pantalla comprueba la longitud, el uso de letras y números y que ambas entradas coincidan.
+2. Abre el enlace que recibirás por correo. Si el mensaje no llega, puedes pedir otro enlace en **Crear cuenta**.
+3. Comunica el correo verificado al administrador. En **Catálogos → Vincular cuenta** podrá elegir un perfil de Riesgos o Investigación. Pulsa **Comprobar acceso** al terminar.
+
+Si ya tienes cuenta, usa **Iniciar sesión** o **¿Olvidaste tu contraseña?**. La vinculación al equipo se conserva al recuperar el acceso. Quien se registra por su cuenta necesita autorización del administrador para consultar información.
+
+<details>
+<summary><strong>Ver la pantalla de acceso</strong></summary>
+
+![Acceso al sistema con registro y recuperación por correo](docs/capturas/acceso.png)
+
+</details>
+
 ## Del registro al cierre
 
 | Etapa | Analista | Administrador |

@@ -1500,7 +1500,8 @@ function render() {
   const [title, description] = !canManage() && view === 'cases'
     ? ['Mis casos', 'Consulta y actualiza los casos que tienes asignados.'] :
     !canManage() && view === 'dashboard' ? ['Dashboard global', 'Consulta los indicadores y la carga de trabajo de todo el equipo.'] : views[view];
-  const action = !canManage() || view === 'people' ? '' :
+  const action = !canManage() ? '' :
+    view === 'people' ? `<button class="action primary" data-link-analyst>${icon('link')}Vincular cuenta</button>` :
     view === 'linkage' ? '<button type="button" class="action" data-view="cases">Volver a casos</button>' :
     view === 'minutes' ? `<button type="button" class="action" data-minute-report>${icon('reports')}Reporte de minutas</button>` :
     (view === 'cases' ? `<button class="action" data-view="linkage">${icon('link')}Vincular seguimientos</button>
@@ -2035,6 +2036,44 @@ function openCsvImport() {
   });
 }
 
+function linkAnalyst() {
+  const profiles = ['people','researchers'].map(group =>
+    `<optgroup label="${escape(catalogLabels[group])}">${sortedCatalog(group).filter(p=>p.active).map(p=>
+      `<option value="${group}:${escape(p.id)}">${escape(p.name)}</option>`).join('')}</optgroup>`).join('');
+  openForm('Vincular cuenta', `
+    <p>Confirma con el analista qué correo verificó. Al vincularlo tendrá acceso a los casos y documentos asignados a su perfil.</p>
+    <label>Correo verificado<input type="email" autocomplete="off" placeholder="nombre@ejemplo.com" name="email" required maxlength="254"></label>
+    <label>Perfil de analista<select name="profile" required><option value="">Selecciona una persona activa</option>${profiles}</select></label>
+    <small>Una cuenta por persona. Los perfiles ya vinculados se conservan.</small>`,async (form,values)=>{
+      if(!ready||!canManage()||busy)return;
+      const button=form.querySelector('[type=submit]');
+      if(button.disabled)return;
+      const [group, id]=values.profile.split(':');
+      const entry=entryOf(group,id);
+      if(!entry?.active || !['people','researchers'].includes(group))return;
+      const email=values.email.trim();
+      if(!confirm(`¿Autorizar el acceso de ${email} como ${entry.name} en ${catalogLabels[group]}?`))return;
+      const request=generation;
+      const message=form.querySelector('.error');
+      message.textContent='';
+      button.disabled=true;
+      try{
+        const {error}=await client.rpc('risk_link_analyst',{
+          p_email:email,p_role:group==='people'?'risk':'research',p_catalog:id
+        });
+        if(error)throw error;
+        if(request!==generation)return;
+        if(form.isConnected && dialog.open)dialog.close();
+        notify('Cuenta vinculada. El analista ya puede comprobar su acceso.');
+      } catch(error) {
+        message.textContent=error.code==='P0001' ? error.message :
+          'No se pudo vincular la cuenta. Comprueba la conexión y los permisos.';
+      } finally {
+        button.disabled=false;
+      }
+    });
+  dialog.querySelector('[type=submit]').textContent='Vincular cuenta';
+}
 function catalogEditor(group, id) {
   const entry = entryOf(group, id);
   const modeField = group === 'types' ? `<label>Comportamiento<select name="mode" ${entry ? 'disabled' : ''}>
@@ -2205,6 +2244,7 @@ document.addEventListener('click', event => {
   if ('startFollowup' in dataset) startFollowup(dataset.startFollowup);
   if ('editCase' in dataset) caseEditor(dataset.editCase);
   if (canManage() && 'csv' in dataset) openCsvImport();
+  if (canManage() && view === 'people' && 'linkAnalyst' in dataset) linkAnalyst();
   if (canManage() && 'catalog' in dataset) catalogEditor(dataset.catalog, dataset.entry);
   if ('cancel' in dataset) dialog.close();
   if (canManage() && 'deleteCase' in dataset) {

@@ -16,6 +16,15 @@ python3 -m http.server 8080 --bind 127.0.0.1
 
 Si cambias recursos de la aplicación, revisa las versiones de las importaciones, las referencias de [index.html](../index.html) y la caché de [sw.js](../sw.js). Para recibir una actualización, cierra todas las ventanas de la aplicación y vuelve a abrirla con conexión.
 
+## Registro y recuperación
+
+- En **Authentication → Providers → Email** activa el registro por correo y la confirmación de dirección. Comprueba en Supabase las reglas de contraseña. La interfaz exige al menos diez caracteres, una letra y un número para registros y cambios de contraseña. Las cuentas anteriores pueden iniciar sesión con su contraseña actual.
+- En **Authentication → URL Configuration**, configura la dirección completa del sitio, incluida la barra final, en **Site URL** y **Redirect URLs**. Para la publicación de este proyecto es `https://tonymen22.github.io/Control-casos/`. Para otras instalaciones usa su dominio y ruta. El enlace debe abrir la aplicación.
+- Para incorporar usuarios externos al equipo de Supabase, configura [un servicio SMTP propio](https://supabase.com/docs/guides/auth/auth-smtp). El remitente predeterminado limita los destinatarios y la cantidad de envíos. Verifica también los límites de Auth y la carpeta de correo no deseado.
+- Tras instalar el esquema base, ejecuta [accesos.sql](../accesos.sql) en SQL Editor para habilitar **Catálogos → Vincular cuenta**. El administrador confirma la identidad del analista y escribe su correo verificado. Solo se admiten perfiles activos sin asignar y cuentas sin vínculo previo. El registro y esta función no otorgan administración.
+- Para la primera cuenta administradora usa el procedimiento de instalación del espacio. Cambiar la propiedad de un espacio existente requiere una transferencia que abarque también el historial, las minutas, los documentos y los permisos. Evita ejecutar el script de instalación para reasignar el administrador.
+- En un entorno de pruebas, registra un correo, verifica el enlace, comprueba que no accede a casos antes de vincularse y que solo ve sus asignaciones después. Prueba la recuperación en una ventana privada. Nunca pegues enlaces de recuperación en mensajes o registros.
+
 ## Qué incluye el repositorio para Supabase
 
 En una instalación existente, identifica primero el módulo que quieres actualizar. Para habilitar los DOCX de hasta 25 MiB y los nombres de hasta 255 caracteres, sigue [la actualización a la versión 31](../REVISIONES.md#actualizar-a-la-versión-31).
