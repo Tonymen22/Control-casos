@@ -2,7 +2,7 @@ begin;
 
 create table if not exists public.risk_access (
   user_id uuid primary key references auth.users(id) on delete cascade,
-  workspace_owner uuid not null references auth.users(id) on delete cascade,
+  workspace_owner uuid not null references auth.users(id) on delete restrict,
   role text not null,
   catalog_id text,
   check (
@@ -19,7 +19,7 @@ create policy access_self on public.risk_access for select to authenticated
   using (user_id = (select auth.uid()));
 
 create table if not exists public.risk_workspace (
-  owner_id uuid primary key default auth.uid() references auth.users(id) on delete cascade,
+  owner_id uuid primary key default auth.uid() references auth.users(id) on delete restrict,
   revision bigint not null default 1 check (revision > 0),
   payload jsonb not null check (
     jsonb_typeof(payload) = 'object'
