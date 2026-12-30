@@ -1,0 +1,33 @@
+# Integridad y análisis ACID
+
+## Límites transaccionales
+
+| Operación | Garantía disponible | Fallo posible y acción recomendada |
+|---|---|---|
+| Alta, edición, cierre administrativo, reapertura y correlativos | app.js 169–184, 358–400, 1645–1810. Una escritura por agregado, historial y trigger documental dentro de PostgreSQL. | Se valida en cliente buena parte del estado, correlativo y fechas. Reservar número por espacio, serie y año en la misma transacción que el alta. UNIQUE y CHECK de transición. |
+| Solicitud de cierre y cambios de analistas | app.js 1517–1559. RPC de producción con pertenencia, fila bloqueada y comparación de valores esperados. Aprobación posterior independiente. | No hay transacción abierta entre personas. Versionar estado y propuesta, invalidar aprobación de una solicitud ya sustituida. Conciliar la RPC heredada. |
+| Vincular y desvincular, editar catálogos, importar CSV | app.js 793, 1928–2010, 2079–2096, 2241–2256. Publicación de una versión completa. | El subconjunto aceptado puede diferir del archivo. Registrar lote, decisiones y rechazos. FK compuesta al origen y regla de cardinalidad antes de publicar. |
+| Plan anual y metas | plan.js 236–285, 355–416, 477 y plan-data.js 208–265. Deduplicación por año y título normalizado y detección de vínculo duplicado. | No hay FK a casos ni clave de lote en servidor. Títulos homónimos y vínculos retirados requieren revisión. Mantener ID estable, procedencia y versión. |
+| Minutas | minutas.js 104–128, 235–264, 342. RPC por mes, bloqueo de período, revisión excepto alta, control de autor, cierre y UNIQUE anual parcial para números definitivos. | El UUID nace al abrir el editor. Reenvío desde otro formulario puede crear otra intención. El enlace histórico usa filtros propios sin revisión enviada. Hacer idempotente alta, importación y cierre con recibo. |
+| Roles | vincular-usuarios.sql 5–42 ejecuta un bloque y reasigna en conflicto. accesos.sql 7–44 valida rol, cuenta y catálogo en el instalador. | No equivale a transferencia de propiedad. Exigir aprobación, identificador de operación y bloqueo por institución. |
+| Revisión DOCX | revisiones.sql 113–215. Bloqueo de espacio y revisión, token, lote, validación de metadatos. Cierre, estado y retiro lógico dentro de una llamada. | Subida y eliminación física externas. El fallo de una parte requiere reconciliación, no repetir ciegamente el comando. |
+
+**Aislamiento.** Se observó Read Committed en la conexión de diagnóstico. La interfaz compara propietario y revisión y publica la siguiente. Si A y B leen n, A confirma n+1 y B actualiza con n, PostgreSQL reevalúa el predicado tras el bloqueo. B recibe cero filas. app.js 376–400 recarga y advierte al usuario, pero no fusiona su borrador. La creación inicial depende de la PK. La política verifica propiedad, la columna solo exige revisión positiva y los privilegios permiten actualizar payload y revision. No hay garantía universal de comparación de la versión previa en todos los escritores. Un trigger que solo compruebe el incremento tampoco detecta un documento obsoleto presentado como nuevo.
+
+**Contrato propuesto.** Comando tipado con actor derivado de sesión, espacio, entidad, versión esperada, ID de solicitud y huella del contenido canónico. Registrar resultado y evento junto al cambio. Mismo ID y huella devuelve el resultado anterior, distinto contenido se rechaza. Ante timeout consultar recibo antes de repetir. Revocar escritura directa solo tras migrar y probar todos los consumidores. Orden común de bloqueos de membresía, espacio, período o caso, revisión y lote. Limitar esperas y reintentar transacciones completas con espera variable ante serialización o interbloqueo. No mantener bloqueos durante llamadas de red.
+
+**Consistencia.** supabase.sql 21–31 comprueba estructura superior y arreglos base. Faltan garantías relacionales por elemento, fechas, responsables activos, coherencia entre cierre y oficio y pertenencia de metas. Los CHECK de minutas de producción acotan asunto, período, fecha y número. Las claves de usuario de autoría deben conservar contexto histórico sin depender de la cuenta viva. No confundir persona de catálogo con principal de Auth.
+
+**Durabilidad.** Commit no implica respaldo externo ni restauración de objetos. Confirmación del servidor y refresco de la interfaz son fases distintas. Conciliar por recibo y verificar restaurabilidad según [el plan de continuidad](07-backup-disaster-recovery.md).
+
+## Inventario de operaciones de alto impacto
+
+| Recurso y actor | Validación y confirmación | Reversibilidad, auditoría y defensa |
+|---|---|---|
+| Baja Auth por operador | RESTRICT de propietario y CASCADE de membresía propia. Confirmación de consola no verificada. | Reasignar principal no recupera datos borrados. Desactivar primero, auditar bajas y proteger último administrador. |
+| Sustitución JSON, importación local, CSV y cambios masivos por administrador | Revisión y previsualización según flujo. app.js 41, 2002–2010, 2119–2122 limita origen local a espacio sin revisión y pide confirmación. | Historial de casos parcial, sin deshacer global. Instantánea previa, diferencias y doble aprobación por umbral. |
+| Eliminar etapa, romper vínculo, retirar meta | Administrador, confirmación y control de etapas enlazadas. La comprobación no cubre todas las metas. | Historial de etapa no es papelera. Retener versión y grafo de dependencias y probar restauración. |
+| Borrar minuta abierta, importar histórico, cerrar mes | Autor o administrador para borrar, administración para carga y cierre. Confirmación de borrado y cierre, controles de período. | Renumeración provisional, sin reversión institucional demostrada. Corrección compensatoria y libro de eventos. |
+| Devolver, cancelar, sustituir o cerrar documentos | Participante autorizado según estado. Confirmación de interfaz variable. Trigger también retira lotes ante cierre o desaparición del caso. | revisiones.sql 207–259 y revisiones.js 105–136. Limpieza automática sin confirmación individual, rutas retiradas y eliminación de metadatos sin objeto. Recuperación solo con copia física autorizada. |
+| Scripts y operador de BD | DROP de políticas y trigger, reemplazo de funciones, privilegios y upserts. No se encontró TRUNCATE operativo en el árbol base. El borrado de período arrastra minutas. | Revisar dependencia legítima período–detalle, prohibir baja de períodos publicados, exigir doble control, historial DDL, clon previo y ensayo de reversión. |
+| PWA y restauración | sw.js 5–10 depura cachés del shell. Operador puede reemplazar estado mediante backup fuera de la app. | Caché regenerable. Restaurar datos en destino paralelo, preservar delta y registrar punto y autorizaciones. |
