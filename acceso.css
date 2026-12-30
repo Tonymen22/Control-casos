@@ -55,3 +55,8 @@ main.gated{padding:14px}
 .auth-input input{font-size:16px}.auth-content form{gap:16px;margin-top:20px}
 .auth-content .auth-link{min-height:42px}
 }
+.session-bar .account>div{flex:1}
+.session-bar .account button[data-password]{display:grid;place-items:center;width:36px;min-width:36px;height:36px;padding:0;color:inherit;background:transparent;border:1px solid #94a9c659;border-radius:10px;cursor:pointer}
+.session-bar .account button[data-password]:hover{background:#89a6ce24}
+.session-bar .account button[data-password] svg{width:18px;height:18px}
+@media(max-width:720px){.session-bar .account button[data-password]{width:42px;height:42px}}

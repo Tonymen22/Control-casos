@@ -26,6 +26,7 @@ test('Acceso, registro, verificación, recuperación y bloqueo de cuentas sin pe
      return {
       auth:{
        onAuthStateChange(fn){on=fn; const recovering=location.hash.includes('recovery');fn('INITIAL_SESSION',recovering?session:null);if(recovering)fn('PASSWORD_RECOVERY',session)},
+       async getSession(){return {data:{session}}},
        signInWithPassword(x){record('login',x);return x.email.startsWith('nuevo')?{error:{code:'email_not_confirmed',status:400}}:{data:{session}}},
        signUp(x){return record('signup',x)},resend(x){return record('resend',x)},
        resetPasswordForEmail(e,o){return record('forgot',{e,o})},
@@ -98,6 +99,10 @@ test('Acceso, registro, verificación, recuperación y bloqueo de cuentas sin pe
   await p.waitForSelector('.auth-shell [data-reload]');
   assert.equal(await p.locator('aside').isVisible(), false);
   assert.equal(await p.evaluate(() => window.calls.at(-1)[0]), 'risk_access');
+  await p.click('.auth-shell [data-password]');
+  await p.waitForSelector('#reset-form');
+  await p.click('[data-return]');
+  await p.waitForSelector('.auth-shell [data-reload]');
   await p.evaluate(() => {
     window.profile = true;
   });
@@ -113,5 +118,9 @@ test('Acceso, registro, verificación, recuperación y bloqueo de cuentas sin pe
     'risk_link_analyst',
     { p_email: 'equipo@example.com', p_role: 'risk', p_catalog: '1' },
   ]);
+  await p.click('#session [data-password]');
+  await p.waitForSelector('#reset-form');
+  await p.click('[data-return]');
+  await p.waitForSelector('nav [data-view=people]');
   assert.deepEqual(errors, []);
 });

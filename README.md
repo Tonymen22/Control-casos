@@ -14,7 +14,7 @@ El acceso requiere una cuenta vinculada al equipo. Las capturas muestran datos f
 2. Abre el enlace que recibirás por correo. Si el mensaje no llega, puedes pedir otro enlace en **Crear cuenta**.
 3. Comunica el correo verificado al administrador. En **Catálogos → Vincular cuenta** podrá elegir un perfil de Riesgos o Investigación. Pulsa **Comprobar acceso** al terminar.
 
-Si ya tienes cuenta, usa **Iniciar sesión** o **¿Olvidaste tu contraseña?**. La vinculación al equipo se conserva al recuperar el acceso. Quien se registra por su cuenta necesita autorización del administrador para consultar información.
+Si ya tienes cuenta, usa **Iniciar sesión** o **¿Olvidaste tu contraseña?**. Si ya tienes una sesión abierta, pulsa la llave junto a tu correo para definir la contraseña. Al guardarla podrás iniciar sesión con la nueva clave. La vinculación al equipo se conserva al recuperar el acceso. Quien se registra por su cuenta necesita autorización del administrador para consultar información.
 
 <details>
 <summary><strong>Ver la pantalla de acceso</strong></summary>

@@ -73,7 +73,7 @@ export function createAccess({ main, shell, sessionBar, icon, escape: e, getClie
      ${page === 'login' ? `<div class="auth-forgot">${link('forgot', '¿Olvidaste tu contraseña?')}</div>` : ''}
      ${errorBox}${submit(action)}
     </form>
-    <div class="auth-bottom">${page === 'reset' ? '<button type="button" class="auth-link" data-logout>Cancelar y cerrar sesión</button>' : tabs ? (page === 'login' ? `¿Primera vez? ${link('register', 'Crear cuenta')}` : link('resend', 'Ya me registré y necesito otro enlace')) : link('login', glyph('back') + 'Volver a iniciar sesión')}</div>`,
+    <div class="auth-bottom">${page === 'reset' ? (changing ? '<button type="button" class="auth-link" data-return>Volver a mi cuenta</button>' : '<button type="button" class="auth-link" data-logout>Cancelar y cerrar sesión</button>') : tabs ? (page === 'login' ? `¿Primera vez? ${link('register', 'Crear cuenta')}` : link('resend', 'Ya me registré y necesito otro enlace')) : link('login', glyph('back') + 'Volver a iniciar sesión')}</div>`,
       tabs,
     );
   }
@@ -87,17 +87,41 @@ export function createAccess({ main, shell, sessionBar, icon, escape: e, getClie
    <div class="auth-bottom">${link('login', 'Volver a iniciar sesión')} ${link(recovery ? 'forgot' : 'resend', 'Solicitar otro enlace')}</div>`,
     );
   }
+  let changing = false;
+  function changePassword(user) {
+    if (!user || resetting) return;
+    activate(null);
+    resetting = true;
+    changing = true;
+    email = user.email || '';
+    show('reset', email);
+  }
   function pending(user) {
     panel(
       'Cuenta por vincular',
       'Tu correo está verificado. Comparte esta dirección con el administrador para que te asigne un perfil.',
       `<div class="auth-message">${glyph('check')}<strong>${e(user.email)}</strong></div>
+   <button type="button" class="auth-link" data-password>Definir contraseña</button>
    <div class="buttons gate-actions"><button type="button" class="action" data-logout>Cerrar sesión</button><button type="button" class="action primary" data-reload>Comprobar acceso</button></div>`,
     );
   }
   main.addEventListener('click', (ev) => {
     const b = ev.target.closest('.auth-shell button');
     if (!b) return;
+    if ('return' in b.dataset && changing) {
+      b.disabled = true;
+      getClient()
+        .auth.getSession()
+        .then(({ data }) => {
+          if (!b.isConnected) return;
+          resetting = changing = false;
+          activate(data?.session);
+        })
+        .catch(() => {
+          b.disabled = false;
+        });
+      return;
+    }
     if (b.dataset.auth) {
       const field = main.querySelector('#auth-email');
       if (field) email = field.value.trim();
@@ -198,6 +222,7 @@ export function createAccess({ main, shell, sessionBar, icon, escape: e, getClie
   });
   let first = true;
   function login() {
+    changing = false;
     resetting = false;
     email = '';
     show(
@@ -212,6 +237,16 @@ export function createAccess({ main, shell, sessionBar, icon, escape: e, getClie
     first = false;
   }
   function sessionEvent(event, session) {
+    if (
+      event === 'INITIAL_SESSION' &&
+      session &&
+      !callbackType &&
+      new URLSearchParams(location.search).get('cuenta') === 'clave'
+    ) {
+      history.replaceState(null, '', location.pathname);
+      changePassword(session.user);
+      return true;
+    }
     const reset =
       event === 'PASSWORD_RECOVERY' || (session && ['recovery', 'invite', 'magiclink'].includes(callbackType));
     if (event === 'SIGNED_OUT') resetting = false;
@@ -225,5 +260,5 @@ export function createAccess({ main, shell, sessionBar, icon, escape: e, getClie
     }
     return resetting;
   }
-  return { panel, login, pending, sessionEvent };
+  return { panel, login, pending, sessionEvent, changePassword };
 }

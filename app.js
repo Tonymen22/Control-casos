@@ -1,4 +1,4 @@
-import { createAccess } from './acceso.js?v=33';
+import { createAccess } from './acceso.js?v=35';
 import {createPlan} from './plan.js?v=32';
 import { createReviews } from './revisiones.js?v=31';
 import { createMinutesView } from './minutas.js?v=32';
@@ -59,6 +59,7 @@ const refreshInterval = 10_000;
 const shell = document.querySelector('aside');
 const sessionBar = document.querySelector('#session');
 const iconPaths = {
+  key:'M10 10a6 6 0 1 1 4 4L11 17H8v3H3v-4z M17 7h.01',
   plan:'M8 5H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3M8 3h8v4H8z M7 12l2 2 4-4m-6 8h10',
   logo:'M12 2 3 6v5c0 5 4 9 9 11 5-2 9-6 9-11V6z M7.8 11.5l2.9 3 5.8-6',
   more:'M5 12h.5m6.5 0h.5m6.5 0h.5M5 11.5v1m7-1v1m7-1v1',
@@ -95,6 +96,7 @@ shell.querySelector('[data-more] b').innerHTML = icon('more');
 for (const button of shell.querySelectorAll('nav [data-view]')) {
   button.querySelector('b').innerHTML = icon(button.dataset.view);
 }
+sessionBar.querySelector('[data-password]').innerHTML = icon('key');
 sessionBar.querySelector('[data-reload]').insertAdjacentHTML('afterbegin', icon('reload'));
 sessionBar.querySelector('[data-logout]').insertAdjacentHTML('afterbegin', icon('logout'));
 
@@ -2106,6 +2108,7 @@ document.addEventListener('click', event => {
   const button = event.target.closest('button');
   if (!button) return;
   const { dataset } = button;
+  if ('password' in dataset && account && !busy) access.changePassword(account);
   if ('reload' in dataset) void loadWorkspace();
   if ('logout' in dataset) {
     client.auth.signOut({ scope: 'local' }).then(({error}) => {
