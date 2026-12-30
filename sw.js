@@ -1,5 +1,5 @@
-const cacheName = 'gestion-riesgos-shell-v32';
-const assets = ['./index.html', './style.css?v=30', './app.js?v=32', './minutas.js?v=32', './minutas-excel.js?v=32', './fflate.js', './plan.js?v=32', './plan-data.js?v=32', './plan.css?v=32', './vendor/tus.js', './revisiones.js?v=31', './revisiones.css?v=31', './interfaz.css?v=30', './fonts/inter-latin.woff2', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
+const cacheName = 'gestion-riesgos-shell-v33';
+const assets = ['./index.html', './style.css?v=30', './app.js?v=33', './acceso.js?v=33', './acceso.css?v=33', './expediente.svg?v=33', './minutas.js?v=32', './minutas-excel.js?v=32', './fflate.js', './plan.js?v=32', './plan-data.js?v=32', './plan.css?v=32', './vendor/tus.js', './revisiones.js?v=31', './revisiones.css?v=31', './interfaz.css?v=30', './fonts/inter-latin.woff2', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(assets)));
 });

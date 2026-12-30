@@ -1,3 +1,4 @@
+import { createAccess } from './acceso.js?v=33';
 import {createPlan} from './plan.js?v=32';
 import { createReviews } from './revisiones.js?v=31';
 import { createMinutesView } from './minutas.js?v=32';
@@ -225,22 +226,8 @@ function notify(message) {
   clearTimeout(noticeTimer);
   noticeTimer = setTimeout(() => { notice.textContent = ''; }, 4200);
 }
-function showGate(title, message, controls = '') {
-  shell.hidden = true;
-  sessionBar.hidden = true;
-  main.classList.add('gated');
-  main.innerHTML = `<section class="login-shell">
-    <div class="login-brand"><span class="logo">${icon('logo')}</span>
-      <div>Gestión de Riesgos<small>Control de casos</small></div></div>
-    <div class="login-card">
-    <h1>${escape(title)}</h1><p>${escape(message)}</p>${controls}</div></section>`;
-}
-function showLogin(message = 'Usa el correo y la contraseña de tu cuenta.') {
-  showGate('Iniciar sesión', message, `<form id="login-form">
-    <label>Correo electrónico<input type="email" name="email" autocomplete="username" required></label>
-    <label>Contraseña<input type="password" name="password" autocomplete="current-password" required></label>
-    <button class="action primary">Entrar ${icon('next')}</button><p class="error" role="alert"></p></form>`);
-}
+const access = createAccess({main, shell, sessionBar, icon, escape, getClient:()=>client, activate:activateSession});
+const showGate = access.panel;
 async function loadWorkspace({ quiet = false } = {}) {
   if (!account || busy || dialog.open) return;
   busy = true;
@@ -259,8 +246,7 @@ async function loadWorkspace({ quiet = false } = {}) {
       ready = false;
       role = undefined;
       data = initial;
-      showGate('Acceso pendiente', 'Pide al administrador que vincule esta cuenta.',
-        '<div class="buttons gate-actions"><button class="action" data-logout>Cerrar sesión</button><button class="action primary" data-reload>Reintentar</button></div>');
+      access.pending(account);
       return;
     }
     const admin = nextRole === 'admin';
@@ -356,10 +342,10 @@ function activateSession(session) {
   if (dialog.open) dialog.close();
   document.querySelector('#notice').textContent = '';
   if (!account) {
-    showLogin();
+    access.login();
     return;
   }
-  showGate('Cargando casos', 'Conectando con Supabase…');
+  showGate('Cargando casos', 'Preparando tu espacio de trabajo…');
   void loadWorkspace();
 }
 function showSaveError(message) {
@@ -2277,28 +2263,6 @@ document.addEventListener('submit', async event => {
     }
     return;
   }
-  if (event.target.id !== 'login-form') return;
-  event.preventDefault();
-  const form = event.target;
-  const button = form.querySelector('button');
-  const errorText = form.querySelector('.error');
-  const { email, password } = Object.fromEntries(new FormData(form));
-  button.disabled = true;
-  errorText.textContent = '';
-  try {
-    const { data: auth, error } = await client.auth.signInWithPassword({ email: email.trim(), password });
-    if (error) {
-      errorText.textContent = error.status >= 500 || !error.status
-        ? 'No se pudo conectar. Intenta de nuevo.'
-        : 'No se pudo iniciar sesión. Revisa tu correo y contraseña.';
-    } else if (auth.session?.user?.id !== account?.id) {
-      activateSession(auth.session);
-    }
-  } catch {
-    errorText.textContent = 'No se pudo conectar. Intenta de nuevo.';
-  } finally {
-    button.disabled = false;
-  }
 });
 document.addEventListener('visibilitychange', () => {
   if (ready && !document.hidden && Date.now() >= freshUntil) void loadWorkspace({ quiet: true });
@@ -2318,8 +2282,9 @@ async function start() {
     }
     client = createClient(projectUrl, publishableKey);
     client.auth.onAuthStateChange((event, session) => {
-      if (['INITIAL_SESSION', 'SIGNED_IN', 'SIGNED_OUT'].includes(event)) {
+      if (['INITIAL_SESSION', 'SIGNED_IN', 'SIGNED_OUT', 'PASSWORD_RECOVERY'].includes(event)) {
         setTimeout(() => {
+          if (access.sessionEvent(event,session)) return;
           if (!session || session.user.id !== account?.id) activateSession(session);
         }, 0);
       }
