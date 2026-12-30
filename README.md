@@ -17,10 +17,10 @@ El acceso requiere una cuenta vinculada al equipo. Las capturas muestran datos f
 | Correcciones | En **Por corregir**, lee las observaciones y envía el conjunto completo de archivos corregidos. | Usa **Devolver con ajustes** para indicar cambios y adjuntar versiones comentadas. |
 | Cierre | Consulta el resultado en **Finalizados**. | Verifica la fecha y el oficio de respuesta antes de confirmar **Finalizar caso**. |
 
-**Casos** agrupa la matriz y su seguimiento en una línea de tiempo. **Bandeja** muestra cada etapa por separado y permite buscar por caso o por nombre de archivo.
+**Casos** agrupa la matriz y su seguimiento en una línea de tiempo. **Bandeja** muestra cada etapa por separado y permite buscar por caso o por nombre de archivo. En las bandejas de más de 50 casos, la búsqueda abarca todas las páginas.
 
 > [!IMPORTANT]
-> Los documentos son temporales. Descarga las copias que deban conservarse antes de cerrar o cancelar la revisión. Cada envío admite hasta **5 archivos DOCX de 5 MiB cada uno**, con nombres de hasta **255 caracteres** incluida la extensión. Consulta [cómo funciona la limpieza](REVISIONES.md#espacio-y-eliminación).
+> Los documentos son temporales. Descarga las copias que deban conservarse antes de cerrar o cancelar la revisión. Cada envío admite hasta **5 archivos DOCX de 25 MiB cada uno**, con nombres de hasta **255 caracteres** incluida la extensión. Consulta [cómo funciona la limpieza](REVISIONES.md#espacio-y-eliminación).
 
 <details>
 <summary><strong>Ver la revisión en escritorio y las correcciones en móvil</strong></summary>

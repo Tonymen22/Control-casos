@@ -1,4 +1,4 @@
-import { createReviews } from './revisiones.js?v=30';
+import { createReviews } from './revisiones.js?v=31';
 import { createMinutesView } from './minutas.js?v=30';
 'use strict';
 const main = document.querySelector('#main');
@@ -51,6 +51,9 @@ let revision;
 let ready = false;
 let busy = false;
 let generation = 0;
+let freshUntil = 0;
+let projectUrl;
+const refreshInterval = 10_000;
 const shell = document.querySelector('aside');
 const sessionBar = document.querySelector('#session');
 const iconPaths = {
@@ -105,6 +108,20 @@ const views = {
 let view = 'dashboard';
 let agendaView = 'pending';
 let agendaPerson = '';
+const localDay = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/Guatemala', year: 'numeric', month: '2-digit', day: '2-digit'
+});
+let cachedDay;
+let cachedSecond;
+function today() {
+  const second = Math.floor(Date.now() / 1000);
+  if (second !== cachedSecond) {
+    const parts = localDay.formatToParts(second * 1000);
+    cachedDay = ['year', 'month', 'day'].map(key => parts.find(part => part.type === key).value).join('-');
+    cachedSecond = second;
+  }
+  return cachedDay;
+}
 let selected = today();
 let month = selected.slice(0, 7);
 let query = '';
@@ -167,19 +184,13 @@ const catalogOptions = (group, selected) => sortedCatalog(group)
   .map(entry => `<option value="${escape(entry.id)}" ${entry.id === selected ? 'selected' : ''}>${escape(entry.name)}${entry.active ? '' : ' (inactivo)'}</option>`).join('');
 const normalize = value => value.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
 const sortDue = (a, b) => (a.due || '9999').localeCompare(b.due || '9999') || (a.number ?? '').localeCompare(b.number ?? '');
-function today() {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'America/Guatemala', year: 'numeric', month: '2-digit', day: '2-digit'
-  }).formatToParts();
-  return ['year', 'month', 'day'].map(key => parts.find(part => part.type === key).value).join('-');
-}
 const minutesView = createMinutesView({
   main, dialog, getClient: () => client, isAdmin: canManage, isVisible: () => ready && view === 'minutes',
   getRoster: () => ['people', 'researchers'].flatMap(group => sortedCatalog(group).map(person => ({...person, group}))),
   redraw: render, openForm, notify, escape, formatDate, monthFormat, today,
 });
 const reviews = createReviews({
-  main,dialog,getClient:()=>client, admin:canManage, records:()=>data.cases,recordById:id=>recordById(id),
+  main,dialog,getClient:()=>client, getProjectUrl:()=>projectUrl, admin:canManage, records:()=>data.cases,recordById:id=>recordById(id),
   person:nameOf,stage:r=>stageName(r),reference:r=>stageReference(r),escape,formatDate,today,daysLeft,
   icon,notify,refresh:()=>loadWorkspace(),edit:caseEditor,validOffice:value=>actualOffice(value)
 });
@@ -225,6 +236,11 @@ function showLogin(message = 'Usa el correo y la contraseña de tu cuenta.') {
 async function loadWorkspace({ quiet = false } = {}) {
   if (!account || busy || dialog.open) return;
   busy = true;
+  const reload = main.querySelector('.inbox-header [data-reload]');
+  if (reload) {
+    reload.disabled = true;
+    reload.textContent = 'Actualizando…';
+  }
   const request = generation;
   try {
     const membership = await client.from('risk_access').select('role, catalog_id').eq('user_id', account.id).maybeSingle();
@@ -240,9 +256,13 @@ async function loadWorkspace({ quiet = false } = {}) {
       return;
     }
     const admin = nextRole === 'admin';
-    const result = admin
-      ? await client.from('risk_workspace').select('payload, revision').eq('owner_id', account.id).maybeSingle()
-      : await client.rpc('risk_my_cases');
+    // Consultas independientes. Publicar los datos juntos solo si sigue activa la misma sesión.
+    const [result, summary, documents] = await Promise.all([
+      admin ? client.from('risk_workspace').select('payload, revision').eq('owner_id', account.id).maybeSingle()
+        : client.rpc('risk_my_cases'),
+      admin ? null : client.rpc('risk_global_dashboard'),
+      reviews.fetchInbox(admin)
+    ]);
     if (request !== generation) return;
     if (result.error) throw result.error;
     if (!admin && !result.data) {
@@ -253,11 +273,9 @@ async function loadWorkspace({ quiet = false } = {}) {
         '<div class="buttons gate-actions"><button class="action" data-logout>Cerrar sesión</button><button class="action primary" data-reload>Reintentar</button></div>');
       return;
     }
-    const summary = admin ? null : await client.rpc('risk_global_dashboard');
-    if (request !== generation) return;
     if (summary?.error || (summary && !summary.data)) throw new Error('Dashboard no disponible');
-    await reviews.load(admin);
-    if (request !== generation) return;
+    reviews.applyInbox(documents);
+    freshUntil = reviews.available() ? Date.now() + refreshInterval : 0;
     globalDashboard = summary?.data;
     if (role !== nextRole) {
       view = admin ? 'dashboard' : reviews.available() ? 'inbox' : 'cases';
@@ -273,11 +291,19 @@ async function loadWorkspace({ quiet = false } = {}) {
     if (!admin && globalDashboard.departments.length) data = { ...data, departments: globalDashboard.departments };
     revision = admin ? result.data?.revision ?? null : null;
     ready = true;
+    const search = view === 'inbox' && document.activeElement?.id === 'inbox-search'
+      ? document.activeElement : null;
     render();
+    if (search) {
+      const field = main.querySelector('#inbox-search');
+      field.focus({preventScroll:true});
+      field.setSelectionRange(search.selectionStart, search.selectionEnd);
+    }
     if (view === 'minutes') void minutesView.refresh();
     if (view === 'reports') void refreshReportMinutes(true);
   } catch {
     if (request !== generation) return;
+    freshUntil = 0;
     if (ready) {
       if (!quiet) notify('No se pudo actualizar. Intenta de nuevo.');
     } else {
@@ -285,6 +311,10 @@ async function loadWorkspace({ quiet = false } = {}) {
         '<div class="buttons gate-actions"><button class="action" data-logout>Cerrar sesión</button><button class="action primary" data-reload>Reintentar</button></div>');
     }
   } finally {
+    if (reload?.isConnected) {
+      reload.disabled = false;
+      reload.innerHTML = icon('reload') + ' Actualizar';
+    }
     if (request === generation) busy = false;
   }
 }
@@ -292,6 +322,8 @@ function activateSession(session) {
   const user = session?.user;
   if (user?.id === account?.id && ready) return;
   generation++;
+  followupIndex = undefined;
+  freshUntil = 0;
   reviews.reset();
   account = user;
   role = undefined;
@@ -352,8 +384,9 @@ async function save(next, message) {
     }
     revision = row.revision;
     if (reviews.available()) {
-      await reviews.load(true);
+      const documents = await reviews.fetchInbox(true);
       if (request !== generation) return;
+      reviews.applyInbox(documents);
     }
     data = next;
     if (dialog.open) dialog.close();
@@ -620,10 +653,11 @@ function dashboard() {
 function filteredCases() {
   const date = today();
   const pendingMatch = pendingCategories[pendingFilter]?.[1];
+  const term = normalize(query.trim());
   const matches = record => (!filter || record.person === filter) && (!caseTab || caseMode(record) === caseTab) &&
     (!pendingMatch || pendingMatch(record,date)) &&
     (!drillFilter || drillFilter.kind === 'threads' || caseGroupLabel(drillFilter.kind, record) === drillFilter.label) &&
-    normalize([record.topic, record.number, record.matrix, record.followupNumber, record.office, record.responseOffice, nameOf(record.person), typeOf(record)?.name, entryOf('departments', record.department)?.name].join(' ')).includes(normalize(query.trim()));
+    (!term || normalize([record.topic, record.number, record.matrix, record.followupNumber, record.office, record.responseOffice, nameOf(record.person), typeOf(record)?.name, entryOf('departments', record.department)?.name].join(' ')).includes(term));
   const threads = caseThreads().filter(thread => thread.stages.some(matches) &&
     (drillFilter?.kind !== 'threads' || threadPhase(thread) === drillFilter.label))
     .sort((a,b) => caseOrders[caseSort][1](a.record,b.record));
@@ -783,12 +817,30 @@ function openLinkReview(id, selected = '') {
   draw();
 }
 const isFinalizedMatrix = record => record.closed && ['matrix','research'].includes(typeOf(record)?.mode ?? 'matrix');
+// El espacio se reemplaza al guardar o actualizar. Indexar una vez por versión,
+// conservando el orden original al comparar enlaces explícitos y oficios históricos.
+let followupIndex;
 function existingFollowup(source) {
-  const office = matrixResponse(source.responseOffice);
-  return data.cases.find(item => typeOf(item)?.mode === 'followup' &&
-    (item.sourceMatrixId === source.id || (!item.sourceMatrixId && office && matrixResponse(item.origin) === office &&
-      ((source.matrix && item.matrix === source.matrix) || (source.number && item.number === source.number &&
-        (!source.matrix || !item.matrix))))));
+  if (followupIndex?.workspace !== data) {
+    const linked = new Map(), byOffice = new Map();
+    data.cases.forEach((item,index) => {
+      if (!isFollowupStage(item)) return;
+      if (item.sourceMatrixId) {
+        if (!linked.has(item.sourceMatrixId)) linked.set(item.sourceMatrixId,{item,index});
+        return;
+      }
+      const office = matrixResponse(item.origin);
+      if (!office) return;
+      if (!byOffice.has(office)) byOffice.set(office,[]);
+      byOffice.get(office).push({item,index});
+    });
+    followupIndex = {workspace:data, linked, byOffice};
+  }
+  const linked = followupIndex.linked.get(source.id);
+  const matches = followupIndex.byOffice.get(matrixResponse(source.responseOffice));
+  const legacy = matches?.find(({item}) => (source.matrix && item.matrix === source.matrix) ||
+    (source.number && item.number === source.number && (!source.matrix || !item.matrix)));
+  return legacy && (!linked || legacy.index < linked.index) ? legacy.item : linked?.item;
 }
 function followupDate(record, includeLinked = false) {
   if (!canManage() || !record.closedAt || !isFinalizedMatrix(record) || (!includeLinked && existingFollowup(record))) return '';
@@ -2008,13 +2060,9 @@ async function openInbox(tab = '') {
   reviews.select(tab);
   view = 'inbox';
   window.scrollTo(0,0);
-  if (!busy) {
-    main.innerHTML = '<p class="empty" role="status">Actualizando la bandeja…</p>';
-    await loadWorkspace();
-  }
-  if (view !== 'inbox' || !ready) return;
-  if (!main.querySelector('.inbox-card')) render();
+  render();
   main.querySelector('h1')?.focus({preventScroll:true});
+  if (!busy && Date.now() >= freshUntil) await loadWorkspace();
 }
 document.addEventListener('click', event => {
   const button = event.target.closest('button');
@@ -2240,17 +2288,21 @@ document.addEventListener('submit', async event => {
   }
 });
 document.addEventListener('visibilitychange', () => {
-  if (ready && !document.hidden) void loadWorkspace({ quiet: true });
+  if (ready && !document.hidden && Date.now() >= freshUntil) void loadWorkspace({ quiet: true });
 });
 async function start() {
   showGate('Gestión de Riesgos', 'Preparando el inicio de sesión…');
   try {
-    const { projectUrl, publishableKey } = await import('./supabase-config.js?v=19');
+    const [config, {createClient}] = await Promise.all([
+      import('./supabase-config.js?v=19'),
+      import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.89.0/+esm')
+    ]);
+    projectUrl = config.projectUrl;
+    const {publishableKey} = config;
     if (!projectUrl || !publishableKey) {
       showGate('Configurar Supabase', 'Completa supabase-config.js y ejecuta supabase.sql para habilitar el inicio de sesión.');
       return;
     }
-    const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.89.0/+esm');
     client = createClient(projectUrl, publishableKey);
     client.auth.onAuthStateChange((event, session) => {
       if (['INITIAL_SESSION', 'SIGNED_IN', 'SIGNED_OUT'].includes(event)) {

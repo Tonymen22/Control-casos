@@ -4,7 +4,7 @@ create schema if not exists risk_docs;
 revoke all on schema risk_docs from public, anon, authenticated;
 
 insert into storage.buckets(id,name,public,file_size_limit,allowed_mime_types)
-values ('risk-reviews','risk-reviews',false,5242880,
+values ('risk-reviews','risk-reviews',false,26214400,
   array['application/vnd.openxmlformats-officedocument.wordprocessingml.document'])
 on conflict (id) do update set public=false, file_size_limit=excluded.file_size_limit,
   allowed_mime_types=excluded.allowed_mime_types;
@@ -84,13 +84,28 @@ grant execute on function risk_docs.allowed(text,text) to anon;
 
 create or replace function public.risk_doc_inbox()
 returns jsonb language sql stable security definer set search_path = '' as $$
-  select jsonb_build_object('version',1,'items',coalesce(jsonb_agg(jsonb_build_object(
+  -- Comparar los casos visibles una sola vez por bandeja, no una vez por revisión.
+  with member as (
+    select workspace_owner,role,catalog_id from public.risk_access where user_id=auth.uid()
+  ), visible as (
+    select c->>'id' as case_id from member a
+      join public.risk_workspace w on w.owner_id=a.workspace_owner
+      cross join lateral jsonb_array_elements(w.payload->'cases') c
+    where c->>'closed' is distinct from 'true' and
+      (a.role='admin' or (a.role='risk' and c->>'person'=a.catalog_id)
+       or (a.role='research' and c->>'researcher'=a.catalog_id))
+  )
+  select jsonb_build_object('version',1,'cleanupNeeded',exists (
+    select from member m join risk_docs.batches x on x.owner_id=m.workspace_owner
+    where m.role='admin' and (x.state='retired' or
+      (x.state='staged' and x.created_at<=now()-interval '1 hour'))
+  ),'items',coalesce(jsonb_agg(jsonb_build_object(
     'caseId',r.case_id,'state',r.state,'round',r.round,'token',r.token,
     'message',r.message,'office',r.office,'date',r.proposed,'updated',r.changed_at,'files',b.files
   )), '[]'::jsonb))
   from risk_docs.reviews r join risk_docs.batches b on b.id=r.batch
-  join public.risk_access a on a.workspace_owner=r.owner_id
-  where a.user_id=auth.uid() and risk_docs.can_read_case(r.owner_id,r.case_id)
+  join member a on a.workspace_owner=r.owner_id
+  where r.case_id in (select case_id from visible)
 $$;
 
 -- La misma transacción comprueba turno, permisos y versión. Reservar no publica cambios.
@@ -141,7 +156,7 @@ begin
       if char_length(f->>'name') > 255 then
         raise exception 'El nombre no puede superar 255 caracteres, incluida la extensión'; end if;
       if coalesce(f->>'name','') !~* '^.+[.]docx$' or (f->>'name') ~ '[[:cntrl:]/\\]'
-        or coalesce((f->>'size')::bigint,0) not between 1 and 5242880 then
+        or coalesce((f->>'size')::bigint,0) not between 1 and 26214400 then
         raise exception 'Documento inválido'; end if;
       b.files := b.files || jsonb_build_object('name',f->>'name','size',(f->>'size')::bigint,
         'path',batch_id::text||'/'||gen_random_uuid()::text||'.docx');

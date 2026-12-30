@@ -5,6 +5,9 @@ insert into public.risk_access select id,'00000000-0000-0000-0000-000000000001',
   case right(id::text,1) when '1' then 'admin' else 'risk' end,nullif(right(id::text,1),'1') from auth.users;
 insert into public.risk_workspace(owner_id,payload) values ('00000000-0000-0000-0000-000000000001',
   '{"people":[],"researchers":[],"types":[],"departments":[],"cases":[{"id":"A","person":"2","assigned":"2025-01-01","closed":false}]}');
+do $$ begin
+  assert (select file_size_limit=26214400 and not public from storage.buckets where id='risk-reviews');
+end $$;
 set local role authenticated;
 do $$
 declare
@@ -22,6 +25,12 @@ begin
     raise exception 'Acceso ajeno';
   exception when insufficient_privilege then null; end;
   perform set_config('test.uid',analyst,true);
+  begin
+    perform risk_doc_action('A',null,'prepare',jsonb_set(doc,'{files,0,size}','26214401'));
+    raise exception 'Se aceptó un documento de más de 25 MiB';
+  exception when others then if sqlerrm <> 'Documento inválido' then raise; end if; end;
+  prepared := risk_doc_action('A',null,'prepare',jsonb_set(doc,'{files,0,size}','26214400'));
+  assert prepared#>>'{files,0,size}' = '26214400';
   begin
     perform risk_doc_action('A',null,'prepare',jsonb_set(doc,'{files,0,name}',to_jsonb(repeat('ñ',251)||'.docx')));
     raise exception 'Se aceptó un nombre de 256 caracteres';
@@ -45,6 +54,7 @@ begin
   assert jsonb_array_length(risk_doc_inbox()->'items')=0;
   assert (select count(*) from storage.objects)=0;
   perform set_config('test.uid',admin,true);
+  assert (risk_doc_inbox()->>'cleanupNeeded')::boolean=false;
   assert (select count(*) from storage.objects)=2;
   delete from storage.objects;
   assert (select count(*) from storage.objects)=2;
@@ -60,6 +70,7 @@ begin
   perform risk_doc_action('A',token,'send',prepared);
   assert (select count(*) from storage.objects)=2;
   perform set_config('test.uid',admin,true);
+  assert (risk_doc_inbox()->>'cleanupNeeded')::boolean;
   assert jsonb_array_length(risk_doc_cleanup())=2;
   token := (risk_doc_inbox()#>>'{items,0,token}')::uuid;
   perform risk_doc_action('A',token,'close','{"date":"2025-01-04","office":"Of. 14"}');

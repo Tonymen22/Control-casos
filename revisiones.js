@@ -1,4 +1,7 @@
-import { unzipSync } from './fflate.js';
+const MiB = 1024 * 1024;
+const maxFileMB = 25;
+const chunkSize = 6 * MiB;
+const sizeError = `Cada archivo debe pesar entre 1 byte y ${maxFileMB} MB.`;
 
 const maxNameLength = 255;
 function fileProblem(file, selected) {
@@ -8,7 +11,7 @@ function fileProblem(file, selected) {
   const length = Array.from(file.name).length;
   if (length > maxNameLength)
     return `El nombre tiene ${length} caracteres. Acórtalo a ${maxNameLength} como máximo, incluida la extensión.`;
-  if (!file.size || file.size > 5242880) return 'Cada archivo debe pesar entre 1 byte y 5 MB.';
+  if (!file.size || file.size > maxFileMB * MiB) return sizeError;
   if (selected.some((other) => other.name === file.name)) return 'Este nombre ya está en la lista.';
   return '';
 }
@@ -26,7 +29,8 @@ const dateTime = new Intl.DateTimeFormat('es-GT', {
 
 // Inspect only the package manifest, never render Word content in the browser.
 async function checkDocx(file) {
-  if (!file.size || file.size > 5 * 1024 * 1024) throw Error('Cada archivo debe pesar entre 1 byte y 5 MB.');
+  if (!file.size || file.size > maxFileMB * MiB) throw Error(sizeError);
+  const { unzipSync } = await import('./fflate.js');
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
     if (bytes.length < 22 || bytes[0] !== 80 || bytes[1] !== 75) throw Error();
@@ -49,6 +53,7 @@ export function createReviews({
   main,
   dialog,
   getClient,
+  getProjectUrl,
   admin,
   records,
   recordById,
@@ -66,11 +71,14 @@ export function createReviews({
   validOffice,
 }) {
   let inbox = new Map();
+  let cancelTransfer;
   let available = false;
   let cleanupFailed = false;
   let selected = '';
   let query = '';
   let kind = '';
+  const pageSize = 50;
+  let page = 0;
   let session = 0;
   const get = (record) => record && !record.closed && inbox.get(record.id);
   const category = (record) =>
@@ -87,9 +95,12 @@ export function createReviews({
   });
   function reset() {
     session++;
+    cancelTransfer?.();
+    cancelTransfer = undefined;
     available = cleanupFailed = false;
     inbox.clear();
     selected = kind = query = '';
+    page = 0;
   }
   async function clean(client, current) {
     // Retired paths are immutable. A lost response can safely be retried on the next refresh.
@@ -102,25 +113,79 @@ export function createReviews({
     }
     throw Error();
   }
-  async function load(isAdmin) {
+  async function fetchInbox(isAdmin) {
     const client = getClient();
     const current = session;
     let result;
     try {
       result = await client.rpc('risk_doc_inbox');
     } catch {
-      /* App remains usable during setup. */
+      return null;
     }
-    if (session !== current) return;
-    available = result?.data?.version === 1 && Array.isArray(result.data.items);
-    inbox = new Map(available ? result.data.items.map((item) => [item.caseId, item]) : []);
-    if (available && isAdmin) {
+    if (current !== session || result?.data?.version !== 1 || !Array.isArray(result.data.items)) return null;
+    let failed = false;
+    // Los servidores anteriores no anuncian si hay lotes retirados.
+    if (isAdmin && result.data.cleanupNeeded !== false) {
       try {
         await clean(client, current);
-        if (current === session) cleanupFailed = false;
       } catch {
-        if (current === session) cleanupFailed = true;
+        failed = true;
       }
+    }
+    return { items: result.data.items, failed };
+  }
+  function applyInbox(snapshot) {
+    available = Boolean(snapshot);
+    cleanupFailed = snapshot?.failed ?? false;
+    inbox = new Map(snapshot?.items.map((item) => [item.caseId, item]) ?? []);
+  }
+  async function uploadDocument(client, file, path, current, showProgress) {
+    if (file.size <= chunkSize) {
+      const result = await client.storage.from(bucket).upload(path, file.slice(0, file.size, mime), {
+        contentType: mime,
+        cacheControl: '0',
+        upsert: false,
+      });
+      if (result.error) throw result.error;
+      return;
+    }
+    // TUS reintenta desde el último bloque confirmado, sin guardar rutas ni nombres en el dispositivo.
+    const { Upload } = await import('./vendor/tus.js');
+    const storage = new URL(getProjectUrl());
+    const projectOrigin = storage.origin;
+    storage.hostname = storage.hostname.replace(/^([a-z0-9-]+)\.supabase\.co$/, '$1.storage.supabase.co');
+    const endpoint = new URL('/storage/v1/upload/resumable', storage);
+    if (current !== session) throw Error();
+    try {
+      await new Promise((resolve, reject) => {
+        const transfer = new Upload(file, {
+          endpoint: endpoint.href,
+          chunkSize,
+          uploadDataDuringCreation: true,
+          storeFingerprintForResuming: false,
+          retryDelays: [1000, 3000, 6000],
+          metadata: { bucketName: bucket, objectName: path, contentType: mime, cacheControl: '0' },
+          async onBeforeRequest(request) {
+            const url = new URL(request.getURL());
+            if (![endpoint.origin, projectOrigin].includes(url.origin) || current !== session) throw Error();
+            const { data, error } = await client.auth.getSession();
+            if (error || !data.session?.access_token || current !== session) throw Error();
+            request.setHeader('authorization', 'Bearer ' + data.session.access_token);
+          },
+          onProgress(sent, total) {
+            showProgress(Math.floor((sent * 100) / total));
+          },
+          onSuccess: resolve,
+          onError: reject,
+        });
+        cancelTransfer = () => {
+          void transfer.abort();
+          reject(new Error('Carga interrumpida'));
+        };
+        transfer.start();
+      });
+    } finally {
+      if (current === session) cancelTransfer = undefined;
     }
   }
   const actionable = (record) => (admin() ? category(record) === 'review' : category(record) === 'changes');
@@ -157,8 +222,10 @@ export function createReviews({
   }
   function render() {
     const counts = statuses();
+    const totals = { review: 0, changes: 0, draft: 0, closed: 0 };
+    for (const r of records()) totals[category(r)]++;
     const order = admin() ? ['review', 'changes', 'draft', 'closed'] : ['draft', 'changes', 'review', 'closed'];
-    if (!selected) selected = !admin() && records().some(actionable) ? 'changes' : order[0];
+    if (!selected) selected = !admin() && totals.changes ? 'changes' : order[0];
     return `<header class="inbox-header">
       <div><h1 tabindex="-1">${admin() ? 'Bandeja de revisión' : 'Mi bandeja'}</h1>
       <p>${admin() ? 'Revisa documentos, devuelve ajustes o confirma el cierre.' : 'Prepara tus documentos y consulta las correcciones de cada caso.'}</p></div>
@@ -170,7 +237,7 @@ export function createReviews({
       ${order
         .map(
           (key) => `<button class="inbox-${key}" data-inbox-tab="${key}" aria-pressed="${key === selected}">
-        <span>${icon(counts[key][1])}</span><span>${counts[key][0]}<strong>${records().filter((r) => category(r) === key).length}</strong></span>
+        <span>${icon(counts[key][1])}</span><span>${counts[key][0]}<strong>${totals[key]}</strong></span>
       </button>`,
         )
         .join('')}
@@ -190,20 +257,22 @@ export function createReviews({
       .replace(/\p{Diacritic}/gu, '')
       .toLowerCase();
   function rows() {
+    const term = normalize(query.trim());
     const list = records().filter(
       (r) =>
         category(r) === selected &&
         (!kind || stage(r) === kind) &&
-        normalize(
-          [
-            r.topic,
-            r.number,
-            reference(r),
-            r.office,
-            person(r.person),
-            ...(get(r)?.files || []).map((f) => f.name),
-          ].join(' '),
-        ).includes(normalize(query.trim())),
+        (!term ||
+          normalize(
+            [
+              r.topic,
+              r.number,
+              reference(r),
+              r.office,
+              person(r.person),
+              ...(get(r)?.files || []).map((f) => f.name),
+            ].join(' '),
+          ).includes(term)),
     );
     list.sort((a, b) =>
       selected === 'closed'
@@ -215,8 +284,20 @@ export function createReviews({
       return `<div class="inbox-empty">${icon(query || kind ? 'search' : 'inbox')}
       <h3>${query || kind ? 'Sin coincidencias' : 'No hay casos en esta bandeja'}</h3>
       <p>${query || kind ? 'Prueba con otro filtro o término de búsqueda.' : 'Selecciona otra categoría para consultar el resto de los casos.'}</p></div>`;
+    const pages = Math.ceil(list.length / pageSize);
+    page = Math.min(page, pages - 1);
+    const start = page * pageSize;
+    const pager =
+      pages > 1
+        ? `<div class="inbox-pager">
+      <button type="button" class="action" data-inbox-page="-1" ${page === 0 ? 'disabled' : ''}>Anterior</button>
+      <span role="status">${start + 1}–${Math.min(start + pageSize, list.length)} de ${list.length}</span>
+      <button type="button" class="action" data-inbox-page="1" ${page === pages - 1 ? 'disabled' : ''}>Siguiente</button>
+    </div>`
+        : '';
     return `<div class="inbox-row inbox-labels"><span>Caso y etapa</span><span>${admin() ? 'Analista' : 'Plazo'}</span><span>Documentos</span><span>Acción</span></div>
       ${list
+        .slice(start, start + pageSize)
         .map((r) => {
           const item = get(r);
           const late = !r.closed && r.due && daysLeft(r.due) < 0;
@@ -238,12 +319,22 @@ export function createReviews({
           <span class="inbox-cta">${action(r)} ${icon('next')}</span>
         </button>`;
         })
-        .join('')}`;
+        .join('')}${pager}`;
   }
+  main.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-inbox-page]');
+    if (!button) return;
+    page += Number(button.dataset.inboxPage);
+    const results = main.querySelector('#inbox-results');
+    results.innerHTML = rows();
+    results.querySelector('button.inbox-row')?.focus({ preventScroll: true });
+    main.querySelector('.inbox-card').scrollIntoView({ block: 'start' });
+  });
   main.addEventListener('input', (event) => {
     if (event.target.id === 'inbox-search') query = event.target.value;
     else if (event.target.id === 'inbox-kind') kind = event.target.value;
     else return;
+    page = 0;
     main.querySelector('#inbox-results').innerHTML = rows();
   });
   function open(record) {
@@ -294,7 +385,7 @@ export function createReviews({
             ? `<fieldset class="doc-send">
           <div class="doc-capacity" role="status" aria-atomic="true">0 de 5 archivos</div>
           <label class="doc-drop">${icon('upload')}<b>${sending ? 'Adjuntar documentos' : 'Adjuntar correcciones (opcional)'}</b>
-          <span id="doc-limits">DOCX · Hasta 5 MB por archivo<br>Nombres de hasta ${maxNameLength} caracteres, incluida la extensión</span>
+          <span id="doc-limits">DOCX · Hasta ${maxFileMB} MB por archivo<br>Nombres de hasta ${maxNameLength} caracteres, incluida la extensión</span>
           <input name="documents" type="file" multiple accept=".docx,${mime}" aria-label="Seleccionar documentos" aria-describedby="doc-limits doc-rejected"></label>
           <p id="doc-rejected" role="alert"></p>
           <div class="doc-selected"></div>
@@ -451,16 +542,11 @@ export function createReviews({
           const ready = await rpc('prepare', { files: files.map(({ name, size }) => ({ name, size })) });
           for (const [i, file] of files.entries()) {
             if (session !== current) return;
-            progress.textContent = `Subiendo documento ${i + 1} de ${files.length}…`;
-            // Storage infers multipart Content-Type from the Blob, which some systems leave blank.
-            const { error: err } = await client.storage
-              .from(bucket)
-              .upload(ready.files[i].path, file.slice(0, file.size, mime), {
-                contentType: mime,
-                cacheControl: '0',
-                upsert: false,
-              });
-            if (err) throw err;
+            const label = `Subiendo documento ${i + 1} de ${files.length}`;
+            progress.textContent = label + '…';
+            await uploadDocument(client, file, ready.files[i].path, current, (percent) => {
+              progress.textContent = `${label} · ${percent}%`;
+            });
           }
           input.batch = ready.batch;
         }
@@ -488,13 +574,16 @@ export function createReviews({
       } catch (err) {
         if (session !== current) return;
         error.textContent =
-          err.message === 'Documento inválido' && files.some((file) => Array.from(file.name).length > 160)
-            ? 'El servidor aún rechaza nombres largos. Pide al administrador que actualice revisiones.sql en Supabase.'
-            : err.code === '40001' || err.code === '42501'
-              ? 'El turno o la asignación cambió. Vuelve a la bandeja y actualiza.'
-              : err.code === 'P0001' || err.message?.startsWith('El archivo')
-                ? err.message
-                : 'No se pudo confirmar el envío. Actualiza la bandeja y comprueba la conexión y el espacio disponible.';
+          err.message === 'Documento inválido' &&
+          files.some((file) => file.size > 5 * MiB || Array.from(file.name).length > 160)
+            ? 'El servidor aún usa los límites anteriores. Pide al administrador que actualice revisiones.sql en Supabase.'
+            : Number(err.statusCode ?? err.originalResponse?.getStatus()) === 413
+              ? 'Storage rechazó el tamaño. Comprueba el límite global de Supabase y el del bucket risk-reviews.'
+              : err.code === '40001' || err.code === '42501'
+                ? 'El turno o la asignación cambió. Vuelve a la bandeja y actualiza.'
+                : err.code === 'P0001' || err.message?.startsWith('El archivo')
+                  ? err.message
+                  : 'No se pudo confirmar el envío. Actualiza la bandeja y comprueba la conexión y el espacio disponible.';
       } finally {
         dialog.removeEventListener('cancel', block);
         if (!committed) {
@@ -512,12 +601,14 @@ export function createReviews({
     form.querySelector('.doc-discard')?.addEventListener('click', () => void commit('cancel'));
   }
   function select(key) {
+    page = 0;
     selected = key;
     query = kind = '';
   }
   return {
     render,
-    load,
+    fetchInbox,
+    applyInbox,
     reset,
     get,
     category,

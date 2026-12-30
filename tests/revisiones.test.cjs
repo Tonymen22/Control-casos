@@ -72,6 +72,9 @@ set role authenticated;`);
   const store = new Map();
   let failClean = false;
   let page;
+  const calls = [];
+  const MiB = 1024 * 1024;
+  const tus = { offset: 0, retried: false, methods: [] };
   async function as(user) {
     await q("select set_config('test.uid',$1,false)", [user]);
     if (page) await page.close();
@@ -87,6 +90,7 @@ set role authenticated;`);
     page.setDefaultTimeout(12000);
     await page.clock.setFixedTime(new Date('2026-12-29T15:00:00Z'));
     await page.exposeFunction('call', async (name, p) => {
+      calls.push(name);
       try {
         if (name === 'membership') return { data: (await q('select * from public.risk_access'))[0] };
         if (name === 'workspace') return { data: (await q('select * from public.risk_workspace'))[0] };
@@ -128,7 +132,7 @@ set role authenticated;`);
         return { error: { message: err.message, code: err.code } };
       }
     });
-    await page.route('**/*', (r) => {
+    await page.route('**/*', async (r) => {
       const url = new URL(r.request().url());
       if (url.hostname === 'cdn.jsdelivr.net')
         return r.fulfill({
@@ -136,7 +140,7 @@ set role authenticated;`);
           headers: { 'Access-Control-Allow-Origin': '*' },
           body: `
  export function createClient(){return {
- auth:{onAuthStateChange(f){f('INITIAL_SESSION',{user:{id:'${user}',email:'${user === admin ? 'admin' : 'analista'}@example.com'}})}},
+ auth:{async getSession(){return {data:{session:{access_token:'test-only'}}}},onAuthStateChange(f){f('INITIAL_SESSION',{user:{id:'${user}',email:'${user === admin ? 'admin' : 'analista'}@example.com'}})}},
  from(name){return {select(){return this},eq(){return this},maybeSingle(){return call(name==='risk_access'?'membership':'workspace')}}},
  rpc:call,
  storage:{from(name){return {
@@ -146,11 +150,62 @@ set role authenticated;`);
  }}}
  }}`,
         });
+      if (url.hostname === 'example.storage.supabase.co') {
+        const request = r.request(),
+          method = request.method(),
+          headers = request.headers();
+        const location = 'https://example.storage.supabase.co/storage/v1/upload/resumable/demo';
+        const reply = (status) =>
+          r.fulfill({
+            status,
+            headers: {
+              'access-control-allow-origin': '*',
+              'access-control-expose-headers': 'Location,Upload-Offset,Upload-Length,Tus-Resumable',
+              'tus-resumable': '1.0.0',
+              location,
+              'upload-offset': String(tus.offset),
+              'upload-length': String(tus.size),
+            },
+          });
+        assert.equal(headers.authorization, 'Bearer test-only');
+        tus.methods.push(method);
+        if (method === 'POST') {
+          assert.equal(url.pathname, '/storage/v1/upload/resumable');
+          tus.size = Number(headers['upload-length']);
+          tus.meta = Object.fromEntries(
+            headers['upload-metadata'].split(',').map((pair) => {
+              const [key, value] = pair.trim().split(' ');
+              return [key, Buffer.from(value, 'base64').toString()];
+            }),
+          );
+          assert.equal(tus.meta.bucketName, 'risk-reviews');
+        } else {
+          assert.equal(url.href, location);
+          if (method === 'HEAD') return reply(200);
+          assert.equal(Number(headers['upload-offset']), tus.offset);
+          if (!tus.retried) {
+            tus.retried = true;
+            return reply(503);
+          }
+        }
+        const bytes = request.postDataBuffer().length;
+        assert.equal(bytes, Math.min(6 * MiB, tus.size - tus.offset));
+        tus.offset += bytes;
+        if (tus.offset === tus.size) {
+          const { objectName, contentType } = tus.meta;
+          await q("insert into storage.objects values ('risk-reviews',$1,$2)", [
+            objectName,
+            JSON.stringify({ size: tus.size, mimetype: contentType }),
+          ]);
+          store.set(objectName, 'large');
+        }
+        return reply(method === 'POST' ? 201 : 204);
+      }
       if (url.hostname !== 'app.test') return r.abort();
       if (url.pathname === '/supabase-config.js')
         return r.fulfill({
           contentType: 'application/javascript',
-          body: 'export const projectUrl="https://example.test", publishableKey="test";',
+          body: 'export const projectUrl="https://example.supabase.co", publishableKey="test";',
         });
       return r.fulfill({ path: resolve('.' + url.pathname) });
     });
@@ -195,6 +250,9 @@ set role authenticated;`);
   };
   const upload = (...names) => page.setInputFiles('input[type=file]', names.map(doc));
   await as(analyst);
+  assert.equal(calls.length, 4);
+  await click('nav [data-view=inbox]');
+  assert.equal(calls.length, 4);
   await capture('analyst');
   await openCase(0);
   await page.setInputFiles('input[type=file]', { ...doc('no'), buffer: Buffer.from('not a DOCX') });
@@ -211,11 +269,42 @@ set role authenticated;`);
   const longName = 'Anexo_interinstitucional_'.padEnd(250, 'Controles_operativos_2026_');
   for (let id of [1, 2, 4]) {
     await openCase(id);
-    await upload(id === 1 ? longName : 'Informe');
+    if (id === 4) {
+      // Generate exact-size files in Chromium to avoid transferring a large fixture over Playwright.
+      const select = async (extra) =>
+        page.evaluate(
+          async ({ size, extra }) => {
+            const { zipSync, strToU8 } = await import('./fflate.js');
+            const build = (n) =>
+              zipSync(
+                {
+                  '[Content_Types].xml': strToU8('wordprocessingml.document.main+xml'),
+                  'word/document.xml': strToU8('<w:document/>'),
+                  'word/media/example.bin': new Uint8Array(n),
+                },
+                { level: 0 },
+              );
+            const input = document.querySelector('input[type=file]');
+            const data = new DataTransfer();
+            data.items.add(new File([build(size + extra - build(0).length)], 'Informe.docx'));
+            input.files = data.files;
+            input.dispatchEvent(new Event('change', { bubbles: true }));
+          },
+          { size: 25 * MiB, extra },
+        );
+      await select(1);
+      assert.match(await page.innerText('#doc-rejected'), /25 MB/);
+      await select(0);
+      assert.equal(await page.innerText('#doc-rejected'), '');
+    } else await upload(id === 1 ? longName : 'Informe');
     await submit();
   }
   assert.equal(store.size, 5);
+  assert.equal(tus.offset, 25 * MiB);
+  assert.deepEqual(tus.methods, ['POST', 'PATCH', 'HEAD', 'PATCH', 'PATCH', 'PATCH', 'PATCH']);
+  calls.length = 0;
   await as(admin);
+  assert.equal(calls.length, 3);
   await capture('admin');
   await page.fill('#inbox-search', 'interinstitucional');
   assert.equal(await page.locator('button.inbox-row').count(), 1);
@@ -293,5 +382,27 @@ set role authenticated;`);
   await click('[data-more]');
   await click('dialog [data-view=reports]');
   await page.waitForSelector('#report-preview');
+  // Las búsquedas también encuentran casos fuera de la primera página.
+  const many = Array.from({ length: 55 }, (_, i) => ({
+    ...cases[1],
+    id: 'p' + i,
+    topic: 'Prueba de página ' + i,
+    person: '2',
+    due: '2027-12-01',
+  }));
+  await q('update risk_workspace set payload=$1, revision=revision+1', [
+    JSON.stringify({ ...workspace, cases: [...many] }),
+  ]);
+  await as(analyst);
+  await page.setViewportSize({ width: 320, height: 700 });
+  assert.equal(await page.locator('button.inbox-row').count(), 50);
+  assert.equal(await page.locator('[data-inbox-tab=draft] strong').innerText(), '55');
+  await click('[data-inbox-page="1"]');
+  assert.equal(await page.locator('button.inbox-row').count(), 5);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+  await click('[data-inbox-page="-1"]');
+  await page.fill('#inbox-search', 'pagina 54');
+  assert.equal(await page.locator('button.inbox-row').count(), 1);
+  assert.equal(await page.locator('button.inbox-row').getAttribute('data-review-id'), 'p54');
   assert.equal(seen.length, 0);
 });

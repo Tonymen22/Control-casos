@@ -18,7 +18,7 @@ Si cambias recursos de la aplicación, revisa las versiones de las importaciones
 
 ## Qué incluye el repositorio para Supabase
 
-En una instalación existente, identifica primero el módulo que quieres actualizar. Para habilitar los nombres de hasta 255 caracteres en la revisión documental, sigue [la actualización desde la versión 29](../REVISIONES.md#actualizar-desde-la-versión-29).
+En una instalación existente, identifica primero el módulo que quieres actualizar. Para habilitar los DOCX de hasta 25 MiB y los nombres de hasta 255 caracteres, sigue [la actualización a la versión 31](../REVISIONES.md#actualizar-a-la-versión-31).
 
 | Archivo | Función |
 | --- | --- |
@@ -54,3 +54,12 @@ Si ya tienes Chromium, puedes omitir su instalación y definir `CHROMIUM_PATH` c
 
 - [Inter](../fonts/Inter-LICENSE.txt) aporta la tipografía de la interfaz.
 - [fflate](../LICENCIA-FFLATE.txt) permite procesar archivos comprimidos de Word y Excel.
+- [tus-js-client](../vendor/tus-LICENSE.txt) gestiona los envíos de más de 6 MiB. La aplicación carga el módulo [vendor/tus.js](../vendor/tus.js) al iniciar una transferencia grande.
+
+Para regenerar el módulo en un directorio temporal con Node.js, usa los siguientes comandos. Al cambiar de versión, revisa también las licencias incluidas.
+
+```sh
+npm install --no-save --ignore-scripts esbuild@0.25.12 tus-js-client@4.3.1
+echo "export {Upload} from 'tus-js-client';" > entry.js
+npx esbuild entry.js --target=es2020 --bundle --platform=browser --format=esm --minify --outfile=tus.js
+```
