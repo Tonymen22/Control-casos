@@ -1,0 +1,110 @@
+/* Plan de seguimiento */
+.plan,.plan-modal,.plan-header{min-width:0}
+.plan-header,.plan-period,.plan-overview,.plan-row,.plan-controls,.plan-list-info,.plan-check,.plan-modal .row,#plan-choice{display:flex;align-items:center;gap:12px}
+.plan-header,.plan-period,.plan-list-info,.plan-modal .row,#plan-choice{justify-content:space-between;flex-wrap:wrap}
+.plan,.plan-modal,.plan-modal form,.plan-linker,.plan-terms{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+.plan :is(small,p),.plan-modal :is(small,p){display:block;color:var(--muted);line-height:1.5;font-size:.81rem;overflow-wrap:anywhere}
+.plan button,.plan-modal button{cursor:pointer}
+.plan button:disabled,.plan-modal button:disabled{opacity:.55;cursor:default}
+.plan-period label{display:flex;align-items:center;gap:10px}
+.plan-period select{width:auto;min-width:105px}
+.plan-windows{display:flex;flex-wrap:wrap;border-radius:11px;background:#e7edf7;padding:4px}
+.plan-windows button,.plan-terms button,.plan-anchor,.plan-list-info button{border:none;background:transparent;font-size:.82rem;color:#435876;font-weight:590;padding:10px 14px;border-radius:8px}
+.plan-windows button:is([aria-pressed=true],:hover){background:white;color:#204dbb;box-shadow:0 1px 4px #1330511a}
+.plan-summary{display:grid;grid-template-columns:1fr 1.2fr;gap:16px}
+.plan-overview{gap:20px;justify-content:flex-start;background:linear-gradient(120deg,#14233f,#204584);color:white;border:0;padding:26px}
+.plan-overview h2{font-size:.94rem;color:#d7e5ff;font-weight:540;letter-spacing:-.01em}
+.plan-overview strong{font-size:clamp(1.14rem,1.6vw,1.45rem);letter-spacing:-.035em;display:block;margin:6px 0}
+.plan-overview p{color:#ccdffe}
+.plan-ring{width:106px;aspect-ratio:1;flex:none;display:grid;place-items:center;background:conic-gradient(#51e0bd var(--progress),#ffffff27 0);border-radius:50%}
+.plan-ring b{display:grid;place-items:center;background:#193363;border-radius:50%;width:84%;height:84%;font-size:1.65rem;letter-spacing:-.045em}
+.plan-terms{gap:2px;padding:17px 20px}
+.plan-terms h2{font-size:.95rem;margin-bottom:6px}
+.plan-terms button{display:grid;grid-template-columns:78px minmax(35px,1fr) 56px;align-items:center;text-align:left;padding:7px;gap:9px}
+.plan-terms button:is(:hover,[aria-pressed=true]){background:#eff4ff}
+.plan-terms b{text-align:right}
+.plan-track{height:8px;border-radius:5px;background:#e9eef7;overflow:hidden}
+.plan-track i{display:block;background:#12856e;height:100%;border-radius:5px}
+.plan-stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
+.plan-stats button{display:grid;grid-template-columns:auto 1fr;align-items:center;text-align:left;gap:6px 8px;border:1px solid var(--line);background:white;padding:14px;border-radius:12px;color:var(--ink);font-weight:560;font-size:.82rem;box-shadow:var(--shadow)}
+.plan-stats button b{grid-column:2;font-size:1.45rem;line-height:1.1}
+.plan-stats button:is(:hover,[aria-pressed=true]){border-color:#4272d8;background:#edf4ff}
+.plan-stats svg,.plan-empty>svg{width:20px;height:20px;color:var(--blue)}
+.plan-stats .plan-done svg{color:#078360}
+.plan-stats .plan-missing svg{color:#7540bf}
+.plan-stats .plan-late :is(b,svg){color:#bf324c}
+.plan-detail>.row{flex-wrap:wrap;gap:8px}
+.plan-controls{display:grid;grid-template-columns:1.4fr 1fr .85fr;margin:15px 0 10px}
+.plan-controls select{width:100%}
+.plan-search{position:relative;display:block}
+.plan-search input{width:100%;padding-left:37px}
+.plan-search svg{position:absolute;top:50%;left:12px;transform:translateY(-50%);color:#61789e}
+.plan-list-info{font-size:.78rem;color:var(--muted);margin:12px 0}
+.plan-list-info button,.plan-anchor{display:inline-flex;align-items:center;gap:6px;color:#2353c5;font-size:.78rem;padding:4px 0}
+.plan-anchor:hover,.plan-list-info button:hover{text-decoration:underline}
+.plan-row{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr) minmax(0,.85fr) 110px;gap:20px;padding:17px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.plan-row:last-child{padding-bottom:0}
+.plan-row h3{font-size:.925rem;line-height:1.42;letter-spacing:-.012em;font-weight:640;margin:4px 0}
+.plan-row b{font-size:.82rem;font-weight:600}
+.plan-row small{font-size:.77rem;margin-top:4px}
+.plan-label{display:inline-block;padding:5px 9px;font-size:.76rem;border-radius:8px;background:#f1f4fa;color:#3c5371;font-weight:620}
+.plan-label.done{color:#066747;background:#ddf6ea}
+.plan-label.missing{color:#6235a5;background:#f3edff}
+.plan-label.active{background:#e5efff;color:#214ab3}
+.plan-row .over-limit{color:#b02542}
+.plan-help p{margin-top:10px}
+.plan-help summary{font-size:.86rem}
+.plan-empty{text-align:center;padding:50px 20px}
+.plan-empty>svg{width:46px;height:46px;margin:0 auto 12px}
+.plan-empty p{max-width:480px;margin:12px auto 20px;font-size:.93rem}
+.plan-empty .buttons{justify-content:center;flex-wrap:wrap}
+dialog:has(.plan-modal){width:min(650px,94vw);padding-bottom:0;scroll-padding-bottom:100px}
+dialog:has(.plan-modal.wide){width:min(780px,94vw)}
+.plan-modal small{font-size:.78rem}
+.plan-modal form{gap:13px}
+.plan-modal h3{font-size:.94rem}
+.plan-modal .plan-warning{background:#fff4db;color:#77440b;border-radius:9px;padding:10px 12px}
+.plan-linker,.plan-source{background:#f4f7fc;border:1px solid var(--line);border-radius:12px;padding:14px;gap:10px}
+.plan-source summary{font-size:.85rem}
+.plan-source p,.plan-source>div{margin-top:10px}
+.plan-source>div{font-size:.78rem;display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;overflow-wrap:anywhere}
+.plan-source b{font-weight:580}
+.plan-preview,#plan-suggestions{max-height:36dvh;overflow:auto;overscroll-behavior:contain}
+.plan-preview{border:1px solid var(--line);border-radius:11px}
+.plan-preview p{padding:16px}
+.plan-preview label,.plan-check{display:flex;align-items:flex-start;gap:11px;font-weight:530;cursor:pointer}
+.plan-preview label,#plan-suggestions button{border-bottom:1px solid var(--line);padding:12px;overflow-wrap:anywhere}
+.plan-preview label:hover,#plan-suggestions button:hover{background:#ecf3ff}
+.plan-preview input,.plan-check input{width:18px;height:18px;min-height:0;flex:none;margin:2px 0}
+.plan-modal b{display:block;font-size:.85rem;font-weight:600;line-height:1.45;overflow-wrap:anywhere}
+#plan-choice>div{flex:1;min-width:135px}
+#plan-suggestions button{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;text-align:left;border:0;background:white;color:var(--ink);margin-bottom:4px;border-radius:8px}
+#plan-suggestions svg{color:var(--blue)}
+.plan-modal .buttons{position:sticky;bottom:0;background:white;padding:10px 0 16px;z-index:1;flex-wrap:wrap}
+@media(min-width:801px) and (max-height:755px){aside nav button{min-height:40px;padding-block:8px}aside nav{gap:2px;margin-top:12px}}
+@media(max-width:1190px){.plan-header{flex-wrap:wrap}.plan-row{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) minmax(0,.8fr) 105px;gap:10px}.plan-overview{padding:16px;gap:13px}.plan-ring{width:85px}.plan-ring b{font-size:1.28rem}.plan-stats button{padding:12px;gap:6px}.plan-period label{flex:1}.plan-windows{order:3;width:100%}.plan-windows button{flex:1;min-height:44px}}
+@media(max-width:710px),(min-width:801px) and (max-width:1030px){
+ .plan-summary,.plan-controls{grid-template-columns:1fr;gap:10px}
+ .plan-stats{grid-template-columns:1fr 1fr}
+ .plan-stats button{grid-template-columns:auto 1fr auto}
+ .plan-stats button b{grid-column:3;font-size:1.18rem}
+ .plan-stats button:last-child{grid-column:1/-1}
+ .plan-row{grid-template-columns:minmax(0,1fr) auto;gap:10px}
+ .plan-row>div:nth-child(-n+2){grid-column:1/-1}
+ .plan-row h3{font-size:1rem}
+ .plan-terms button{min-height:40px}
+}
+@media(max-width:550px){
+ .plan-windows{display:grid;grid-template-columns:1fr 1fr}
+ .plan-period label select{flex:1}.plan-period>.action{width:100%}
+ .plan-header .header-actions{display:flex;flex-wrap:wrap;width:100%}
+ .plan-header .action{flex:auto}
+ .plan-header .primary{flex-basis:100%}
+ .plan :is(input,select){font-size:1rem}
+ .plan .plan-overview h2{font-size:.81rem}
+ .plan-overview strong{font-size:1.05rem}
+ .plan-ring{width:76px}.plan-stats button{padding:10px 8px;font-size:.77rem}
+ .plan-stats svg{width:16px;height:16px}
+ .plan-terms button{grid-template-columns:70px minmax(0,1fr) 50px}
+ .plan-modal .buttons button{flex:auto}
+}

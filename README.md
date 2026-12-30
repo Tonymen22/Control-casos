@@ -1,8 +1,8 @@
 # Gestión de Riesgos · Control de casos
 
-Aplicación web para gestionar casos de riesgos. Permite asignar matrices y seguimientos, revisar documentos DOCX, controlar plazos, registrar minutas y generar informes en PDF y Excel.
+Aplicación web para gestionar casos de riesgos. Permite asignar matrices, planificar seguimientos por cuatrimestre, revisar documentos DOCX, controlar plazos, registrar minutas y generar informes en PDF y Excel.
 
-**[Abrir la aplicación](https://tonymen22.github.io/Control-casos/)** · [Revisión documental](REVISIONES.md) · [Minutas](MINUTAS.md) · [Guía técnica](docs/configuracion.md)
+**[Abrir la aplicación](https://tonymen22.github.io/Control-casos/)** · [Revisión documental](REVISIONES.md) · [Plan de trabajo](PLAN.md) · [Minutas](MINUTAS.md) · [Guía técnica](docs/configuracion.md)
 
 El acceso requiere una cuenta vinculada al equipo. Las capturas muestran datos ficticios.
 
@@ -28,6 +28,19 @@ El acceso requiere una cuenta vinculada al equipo. Las capturas muestran datos f
 ![Vista del administrador con los documentos recibidos y las opciones de devolución y cierre](docs/capturas/revision.png)
 
 <img src="docs/capturas/movil.png" width="320" alt="Vista móvil del analista con comentarios y documentos para corregir">
+
+</details>
+
+## Plan de trabajo
+
+El administrador puede importar planes de seguimiento desde Excel, vincular cada título con un caso y medir el cumplimiento anual y por cuatrimestre. **Por vincular** reúne las coincidencias que debes revisar. **Sin iniciar** identifica matrices vinculadas sin seguimiento. En **Matrices fuera del plan** puedes elegir nuevos casos y programarlos en bloque.
+
+[Consultar la guía de importación y los criterios de cumplimiento](PLAN.md)
+
+<details>
+<summary><strong>Ver el panel del plan anual</strong></summary>
+
+![Cumplimiento, avance por cuatrimestre y estados de las matrices de ejemplo](docs/capturas/plan.png)
 
 </details>
 
@@ -59,7 +72,7 @@ Un caso asignado el 3 de mayo y cerrado el 18 de mayo cuenta en **Asignados** y 
 - **Reportes** también ofrece el histórico, los casos abiertos y las entregas por rango de fechas con opción de exportar a Excel.
 - **Catálogos** permite al administrador mantener los responsables, las dependencias y los tipos de caso.
 
-En móvil, el administrador accede a **Minutas**, **Reportes** y **Catálogos** desde **Más**.
+En móvil, el administrador accede a **Minutas**, **Plan de trabajo**, **Reportes** y **Catálogos** desde **Más**.
 
 ## Desarrollo y configuración
 

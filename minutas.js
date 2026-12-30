@@ -97,7 +97,7 @@ export function createMinutesView({ main, dialog, getClient, getRoster, isAdmin,
     if (!snapshot?.closedAt || !isAdmin()) return;
     const filePeriod = period;
     const entries = snapshot.minutes.map(entry => ({...entry, identifier: identifier(entry.number, entry.date)}));
-    const {buildMinutesWorkbook, downloadWorkbook} = await import('./minutas-excel.js?v=27');
+    const {buildMinutesWorkbook, downloadWorkbook} = await import('./minutas-excel.js?v=32');
     downloadWorkbook(`Minutas_DRIGCT_${filePeriod}.xlsx`, buildMinutesWorkbook(filePeriod, entries));
   }
 
@@ -290,7 +290,7 @@ export function createMinutesView({ main, dialog, getClient, getRoster, isAdmin,
       form.querySelector('.error').textContent = '';
       if (!file) return;
       try {
-        const {readMinutesBaseline} = await import('./minutas-excel.js?v=27');
+        const {readMinutesBaseline} = await import('./minutas-excel.js?v=32');
         const last = await readMinutesBaseline(file, period);
         if (check !== selection || !dialog.open || !dialog.contains(form)) return;
         candidate = last;

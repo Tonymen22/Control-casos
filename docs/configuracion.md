@@ -38,7 +38,7 @@ Esta lista describe los archivos del repositorio. El proyecto de Supabase en uso
 
 ## Pruebas locales
 
-Las pruebas de [reportes](../tests/reportes.test.cjs) y [revisión documental](../tests/revisiones.test.cjs) usan datos ficticios. La segunda ejecuta PostgreSQL en memoria con PGlite y simula la API de Storage. No requieren acceso al proyecto de producción.
+Las pruebas de [reportes](../tests/reportes.test.cjs), [plan de trabajo](../tests/plan.test.cjs) y [revisión documental](../tests/revisiones.test.cjs) usan datos ficticios. La última ejecuta PostgreSQL en memoria con PGlite y simula la API de Storage. No requieren acceso al proyecto de producción.
 
 Con Node.js 24, ejecuta desde la raíz del repositorio los siguientes comandos.
 

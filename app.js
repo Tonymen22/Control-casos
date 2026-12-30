@@ -1,5 +1,6 @@
+import {createPlan} from './plan.js?v=32';
 import { createReviews } from './revisiones.js?v=31';
-import { createMinutesView } from './minutas.js?v=30';
+import { createMinutesView } from './minutas.js?v=32';
 'use strict';
 const main = document.querySelector('#main');
 const dialog = document.querySelector('#dialog');
@@ -57,6 +58,7 @@ const refreshInterval = 10_000;
 const shell = document.querySelector('aside');
 const sessionBar = document.querySelector('#session');
 const iconPaths = {
+  plan:'M8 5H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3M8 3h8v4H8z M7 12l2 2 4-4m-6 8h10',
   logo:'M12 2 3 6v5c0 5 4 9 9 11 5-2 9-6 9-11V6z M7.8 11.5l2.9 3 5.8-6',
   more:'M5 12h.5m6.5 0h.5m6.5 0h.5M5 11.5v1m7-1v1m7-1v1',
   plus:'M5 12h14M12 5v14',
@@ -96,6 +98,7 @@ sessionBar.querySelector('[data-reload]').insertAdjacentHTML('afterbegin', icon(
 sessionBar.querySelector('[data-logout]').insertAdjacentHTML('afterbegin', icon('logout'));
 
 const views = {
+  plan:['Plan de trabajo','Seguimientos de matrices'],
   inbox: ['Bandeja','Revisión de documentos'],
   dashboard: ['Dashboard', 'Consulta la carga de trabajo y los próximos vencimientos.'],
   cases: ['Casos', 'Registra, asigna y actualiza los casos de riesgos.'],
@@ -193,6 +196,11 @@ const reviews = createReviews({
   main,dialog,getClient:()=>client, getProjectUrl:()=>projectUrl, admin:canManage, records:()=>data.cases,recordById:id=>recordById(id),
   person:nameOf,stage:r=>stageName(r),reference:r=>stageReference(r),escape,formatDate,today,daysLeft,
   icon,notify,refresh:()=>loadWorkspace(),edit:caseEditor,validOffice:value=>actualOffice(value)
+});
+const planView=createPlan({
+  main,dialog,getData:()=>data,save,visible:()=>ready&&canManage()&&view==='plan',
+  today,icon,escape,notify,caseThreads,person:nameOf,reference:r=>stageReference(r),
+  isFollowup:r=>isFollowupStage(r),followupDate
 });
 function daysLeft(due) {
   return (Date.parse(due) - Date.parse(today())) / 86400000;
@@ -325,6 +333,7 @@ function activateSession(session) {
   followupIndex = undefined;
   freshUntil = 0;
   reviews.reset();
+  planView.reset();
   account = user;
   role = undefined;
   analystCatalogId = undefined;
@@ -1226,7 +1235,7 @@ async function exportDeliveryReport(settings) {
   const sheets = deliveryWorkbookSheets(report.sections);
   const session = generation;
   try {
-    const {buildWorkbook, downloadWorkbook} = await import('./minutas-excel.js?v=27');
+    const {buildWorkbook, downloadWorkbook} = await import('./minutas-excel.js?v=32');
     if (session !== generation) return;
     downloadWorkbook(`Entregas_${settings.start}_a_${settings.end}.xlsx`, buildWorkbook(sheets));
   } catch {
@@ -1476,13 +1485,13 @@ function render() {
   sessionBar.querySelector('strong').textContent = canManage() ? 'Administrador' :
     role === 'research' ? 'Investigación' : 'Analista de riesgos';
   sessionBar.querySelector('.account b').textContent = (account.email || 'U')[0].toUpperCase();
-  shell.querySelector('[data-more]').classList.toggle('current', ['minutes','people','reports'].includes(view));
+  shell.querySelector('[data-more]').classList.toggle('current', ['minutes','people','reports','plan'].includes(view));
   shell.classList.toggle('analyst-nav', !canManage());
   const importButton = canManage() && localData && revision === null
     ? '<div class="card import-card"><p>Hay datos de una versión anterior en este dispositivo.</p><button class="action" data-import>Importar a esta cuenta</button></div>'
     : '';
   shell.querySelectorAll('nav [data-view]').forEach(button => {
-    button.hidden = !canManage() && ['people','reports'].includes(button.dataset.view);
+    button.hidden = !canManage() && ['people','reports','plan'].includes(button.dataset.view);
     if (button.dataset.view === view) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
   });
@@ -1490,6 +1499,10 @@ function render() {
   const waiting = reviews.count();
   badge.textContent = waiting;
   badge.hidden = !waiting;
+  if (view === 'plan' && canManage()) {
+    main.innerHTML = importButton + planView.render();
+    return;
+  }
   if (view === 'inbox') {
     main.innerHTML = importButton + reviews.render();
     return;

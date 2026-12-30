@@ -88,11 +88,10 @@ export function downloadWorkbook(filename, contents) {
   setTimeout(() => URL.revokeObjectURL(url), 15000);
 }
 
-export async function readMinutesBaseline(file, period) {
+export async function readExcel(file) {
   if (!/\.xlsx$/i.test(file.name) || file.size > 10 * 1024 * 1024) {
     throw new Error('Selecciona un archivo .xlsx de hasta 10 MB.');
   }
-  const year = Number(period.slice(0, 4));
   const { unzipSync, strFromU8 } = await import('./fflate.js');
   let uncompressed = 0;
   const parts = unzipSync(new Uint8Array(await file.arrayBuffer()), {filter: entry => {
@@ -128,14 +127,28 @@ export async function readMinutesBaseline(file, period) {
     const parsed = Date.parse(date + 'T00:00:00Z');
     return Number.isFinite(parsed) && new Date(parsed).toISOString().slice(0, 10) === date ? date : '';
   }
+  const sheets = [];
+  for (const [name, bytes] of Object.entries(parts)) {
+    if (!name.startsWith('xl/worksheets/')) continue;
+    const sheet = [];
+    for (const row of elements(parse(bytes), 'row')) {
+      const cells = Object.fromEntries(elements(row, 'c').map(cell => [cell.getAttribute('r')?.match(/^[A-Z]+/)?.[0], readCell(cell).trim()]));
+      sheet.push({index:Number(row.getAttribute('r')),cells});
+    }
+    sheets.push(sheet);
+  }
+  return {sheets,readDate};
+}
+
+export async function readMinutesBaseline(file, period) {
+  const year = Number(period.slice(0, 4));
+  const {sheets,readDate} = await readExcel(file);
   const rows = [];
   let last = null;
   let matched = false;
-  for (const [name, bytes] of Object.entries(parts)) {
-    if (!name.startsWith('xl/worksheets/')) continue;
+  for (const sheet of sheets) {
     let header;
-    for (const row of elements(parse(bytes), 'row')) {
-      const cells = Object.fromEntries(elements(row, 'c').map(cell => [cell.getAttribute('r')?.match(/^[A-Z]+/)?.[0], readCell(cell).trim()]));
+    for (const {index,cells} of sheet) {
       const columns = Object.fromEntries(Object.entries(cells).map(([column, value]) => [value.toUpperCase(), column]));
       if (columns.CORRELATIVO && columns.FECHA && columns.MINUTA && columns.TEMA && (columns.PERSONA || columns.ANALISTA)) {
         header = columns;
@@ -145,13 +158,13 @@ export async function readMinutesBaseline(file, period) {
       if (!header) continue;
       const code = /^DRIGCT-RT-(\d{1,9})-(\d{4})$/i.exec(cells[header.MINUTA] ?? '');
       if (!code) {
-        if (cells[header.CORRELATIVO] && cells[header.TEMA]) throw new Error('Código de minuta inválido en la fila ' + row.getAttribute('r') + '.');
+        if (cells[header.CORRELATIVO] && cells[header.TEMA]) throw new Error('Código de minuta inválido en la fila ' + index + '.');
         continue;
       }
       const number = Number(code[1]);
       const date = readDate(cells[header.FECHA] ?? '');
       if (!number || Number(cells[header.CORRELATIVO]) !== number || !date.startsWith(code[2] + '-')) {
-        throw new Error('Una minuta del año tiene una fecha o un correlativo que no coincide. Revisa la fila ' + row.getAttribute('r') + '.');
+        throw new Error('Una minuta del año tiene una fecha o un correlativo que no coincide. Revisa la fila ' + index + '.');
       }
       if (date >= period + '-01') {
         throw new Error('El Excel incluye minutas del mes de inicio o de un mes posterior. Usa el historial hasta el mes anterior para evitar duplicados.');
@@ -159,7 +172,7 @@ export async function readMinutesBaseline(file, period) {
       const topic = cells[header.TEMA] ?? '';
       const person = cells[header.PERSONA || header.ANALISTA] ?? '';
       if (!topic || !person || topic.length > 500 || person.length > 150) {
-        throw new Error('Revisa el tema y la persona de la fila ' + row.getAttribute('r') + '.');
+        throw new Error('Revisa el tema y la persona de la fila ' + index + '.');
       }
       rows.push({meeting_date: date, number, topic, person});
       if (Number(code[2]) === year && (!last || number > last.number)) last = {number, date, identifier: code[0]};
